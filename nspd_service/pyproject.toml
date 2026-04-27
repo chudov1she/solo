@@ -1,0 +1,30 @@
+[project]
+name = "nspd-service"
+version = "0.1.0"
+description = "NSPD runtime task execution service"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.135.2",
+    "uvicorn[standard]>=0.42.0",
+    "sqlalchemy>=2.0.48",
+    "pydantic-settings>=2.13.1",
+    "requests>=2.33.1",
+    "python-multipart>=0.0.20",
+    "openpyxl>=3.1.5",
+    "odfpy>=1.4.1",
+    "tzdata>=2025.2",
+    "python-socketio>=5.12.1",
+    "loguru>=0.7.2",
+    "aiohttp>=3.11.18",
+    "python-dotenv>=1.1.0",
+    "Pillow>=11.2.1",
+    "playwright==1.58.0",
+    "pytesseract>=0.3.13",
+    "numpy>=2.2.6",
+    "boto3>=1.39.0",
+]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"

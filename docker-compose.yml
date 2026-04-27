@@ -1,0 +1,94 @@
+services:
+  nspd_service:
+    build:
+      context: ./nspd_service
+      dockerfile: Dockerfile
+    env_file:
+      - ./nspd_service/.env.docker
+    environment:
+      DATABASE_URL: sqlite:///./data/nspd.db
+      CORS_ALLOW_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000
+      PLAYWRIGHT_HEADLESS: "true"
+    ports:
+      - "8001:8000"
+    init: true
+    ipc: host
+    volumes:
+      - nspd_data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ping', timeout=5).getcode()==200 else 1)\"",
+        ]
+      interval: 15s
+      timeout: 7s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+  tenders_service:
+    build:
+      context: ./tenders_service
+      dockerfile: Dockerfile
+    env_file:
+      - ./tenders_service/.env.docker
+    environment:
+      DATABASE_URL: sqlite:///./data/tenders.db
+      CORS_ALLOW_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000
+      BROWSER_HEADLESS: "true"
+    ports:
+      - "8002:8002"
+    init: true
+    ipc: host
+    volumes:
+      - tenders_data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/api/v1/health/ping', timeout=5).getcode()==200 else 1)\"",
+        ]
+      interval: 15s
+      timeout: 7s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    env_file:
+      - ./frontend/.env.docker
+    environment:
+      DATABASE_URL: file:./data/dev.db
+      NEXTAUTH_URL: http://localhost:3000
+      NSPD_SERVICE_URL: http://nspd_service:8000
+      TENDERS_SERVICE_URL: http://tenders_service:8002
+    ports:
+      - "3000:3000"
+    init: true
+    volumes:
+      - frontend_data:/app/data
+    depends_on:
+      nspd_service:
+        condition: service_healthy
+      tenders_service:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "node -e \"fetch('http://127.0.0.1:3000').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"",
+        ]
+      interval: 20s
+      timeout: 7s
+      retries: 5
+      start_period: 45s
+    restart: unless-stopped
+
+volumes:
+  nspd_data:
+  tenders_data:
+  frontend_data:

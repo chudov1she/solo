@@ -1,0 +1,19 @@
+# Repo-level ignores
+.DS_Store
+Thumbs.db
+
+# Local environment and secrets
+**/.env
+**/.env.local
+**/.env.docker
+
+# Local runtime data
+**/data/
+**/*.db
+**/*.db-journal
+
+# Python envs and caches
+**/venv/
+**/.venv/
+**/__pycache__/
+**/*.pyc
