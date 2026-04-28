@@ -119,6 +119,23 @@ def seed_app_settings_from_env_defaults(db: Session) -> None:
             db.add(AppSetting(key=key, value=s))
 
 
+def sync_env_controlled_settings(db: Session) -> None:
+    """Force critical runtime mode flags from current env defaults on startup."""
+    defaults = _defaults()
+    controlled_keys = {"parse_execution_mode", "browser_headless"}
+    for key in controlled_keys:
+        val = defaults[key]
+        if isinstance(val, bool):
+            store = "true" if val else "false"
+        else:
+            store = str(val)
+        row = db.get(AppSetting, key)
+        if row is None:
+            db.add(AppSetting(key=key, value=store))
+        else:
+            row.value = store
+
+
 def effective_int(key: str, default: int) -> int:
     v = get_effective().get(key, default)
     try:

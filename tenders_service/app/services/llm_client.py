@@ -1,4 +1,4 @@
-"""Синхронный вызов LLM (батч): Ollama (основной) или ProxyAPI."""
+"""Синхронный вызов LLM (батч): только Ollama Cloud."""
 
 from __future__ import annotations
 
@@ -19,93 +19,28 @@ def _fallback_yes(names: list[str], reason: str) -> list[dict[str, Any]]:
     return [{"result": True, "confidence": 0.5, "reason": reason} for _ in names]
 
 
-def _classify_ollama(names: list[str], system_prompt: str, *, model: str | None) -> list[dict[str, Any]]:
-    base = (settings.ollama_base_url or "").strip().rstrip("/")
-    m = (model or settings.ollama_model or "llama3.2").strip()
-    if not base:
-        return _fallback_yes(names, "ollama_base_url_empty")
-
-    tenders_block = "\n".join(f"ID {i}: {name}" for i, name in enumerate(names))
-    user_prompt = f"Классифицируй следующие тендеры:\n\n{tenders_block}"
-    full_prompt = f"{system_prompt}\n\n{user_prompt}"
-    url = f"{base}/api/chat"
-    payload = {
-        "model": m,
-        "messages": [{"role": "user", "content": full_prompt}],
-        "stream": False,
-        "options": {"temperature": 0.2},
-        "format": "json",
-    }
-
-    try:
-        response = requests.post(url, json=payload, timeout=120)
-    except requests.RequestException as exc:
-        logger.error("Ollama network: %s", exc)
-        return _fallback_yes(names, "ollama_network_error")
-
-    if response.status_code != 200:
-        logger.error("Ollama error %s: %s", response.status_code, response.text[:500])
-        return _fallback_yes(names, f"ollama_{response.status_code}")
-
-    try:
-        data = response.json()
-    except Exception:
-        return _fallback_yes(names, "ollama_bad_json")
-
-    content = (data.get("message") or {}).get("content") or ""
-    if isinstance(content, dict):
-        content = json.dumps(content, ensure_ascii=False)
-    content = str(content).strip()
-    if not content:
-        return _fallback_yes(names, "ollama_empty_response")
-
-    if content.startswith("```"):
-        parts = content.split("```")
-        content = parts[1] if len(parts) > 1 else content
-        if content.startswith("json"):
-            content = content[4:]
-        content = content.strip()
-
-    try:
-        parsed = json.loads(content)
-        results_map = {int(item["id"]): item for item in parsed.get("results", []) if "id" in item}
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return _fallback_yes(names, "ollama_parse_json_error")
-
-    out: list[dict[str, Any]] = []
-    for i in range(len(names)):
-        res = results_map.get(i)
-        if res:
-            out.append(
-                {
-                    "result": bool(res.get("result", False)),
-                    "confidence": float(res.get("confidence", 0.5)),
-                    "reason": str(res.get("reason", "")),
-                }
-            )
-        else:
-            out.append({"result": True, "confidence": 0.5, "reason": "missing_in_response"})
-    return out
-
-
-def _classify_proxyapi(names: list[str], system_prompt: str, *, model: str | None) -> list[dict[str, Any]]:
-    api_key = (settings.proxyapi_api_key or "").strip()
-    m = (model or settings.proxyapi_model or "gemini-2.0-flash-lite").strip()
+def _classify_ollama_cloud(
+    names: list[str],
+    system_prompt: str,
+    *,
+    api_key: str,
+    model_name: str,
+    base_url: str,
+) -> list[dict[str, Any]]:
     if not api_key:
-        return _fallback_yes(names, "no_proxyapi_key")
+        return _fallback_yes(names, "no_ollama_cloud_key")
 
     tenders_block = "\n".join(f"ID {i}: {name}" for i, name in enumerate(names))
     user_prompt = f"Классифицируй следующие тендеры:\n\n{tenders_block}"
     full_prompt = f"{system_prompt}\n\n{user_prompt}"
-    url = f"https://api.proxyapi.ru/google/v1beta/models/{m}:generateContent"
+    url = f"{base_url.rstrip('/')}/v1/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     payload = {
-        "contents": [{"parts": [{"text": full_prompt}]}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "maxOutputTokens": 4000,
-            "responseMimeType": "application/json",
-        },
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
     }
 
     max_retries = 5
@@ -142,11 +77,9 @@ def _classify_proxyapi(names: list[str], system_prompt: str, *, model: str | Non
         return _fallback_yes(names, "bad_json")
 
     content = ""
-    candidates = data.get("candidates") or []
-    if candidates:
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        if parts and "text" in parts[0]:
-            content = parts[0]["text"] or ""
+    choices = data.get("choices") or []
+    if choices:
+        content = ((choices[0].get("message") or {}).get("content") or "").strip()
 
     if not content:
         return _fallback_yes(names, "empty_response")
@@ -183,10 +116,17 @@ def _classify_proxyapi(names: list[str], system_prompt: str, *, model: str | Non
 def classify_batch(names: list[str], system_prompt: str, *, model: str | None = None) -> list[dict[str, Any]]:
     """
     Возвращает по одному dict на элемент names: result, confidence, reason.
-    При непустом OLLAMA_BASE_URL — только Ollama; иначе ProxyAPI (если задан ключ).
+    Используется только Ollama Cloud.
     """
     if not names:
         return []
-    if (settings.ollama_base_url or "").strip():
-        return _classify_ollama(names, system_prompt, model=model)
-    return _classify_proxyapi(names, system_prompt, model=model)
+    cloud_key = (settings.ollama_cloud_api_key or "").strip()
+    cloud_model = (model or settings.ollama_cloud_model or "gemma4:31b-cloud").strip()
+    cloud_base = (settings.ollama_cloud_base_url or "https://ollama.com").strip()
+    return _classify_ollama_cloud(
+        names,
+        system_prompt,
+        api_key=cloud_key,
+        model_name=cloud_model,
+        base_url=cloud_base,
+    )

@@ -7,7 +7,7 @@ services:
       - ./nspd_service/.env.docker
     environment:
       DATABASE_URL: sqlite:///./data/nspd.db
-      CORS_ALLOW_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000
+      CORS_ALLOW_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000,https://nspd.mooo.com
       PLAYWRIGHT_HEADLESS: "true"
     ports:
       - "8001:8000"
@@ -35,7 +35,7 @@ services:
       - ./tenders_service/.env.docker
     environment:
       DATABASE_URL: sqlite:///./data/tenders.db
-      CORS_ALLOW_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000
+      CORS_ALLOW_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000,https://nspd.mooo.com
       BROWSER_HEADLESS: "true"
     ports:
       - "8002:8002"
@@ -63,9 +63,10 @@ services:
       - ./frontend/.env.docker
     environment:
       DATABASE_URL: file:./data/dev.db
-      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_URL: https://nspd.mooo.com
       NSPD_SERVICE_URL: http://nspd_service:8000
       TENDERS_SERVICE_URL: http://tenders_service:8002
+      NEXT_PUBLIC_TENDERS_WS_URL: wss://nspd.mooo.com/svc/tenders
     ports:
       - "3000:3000"
     init: true

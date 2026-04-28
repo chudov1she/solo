@@ -6,6 +6,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
+from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
@@ -23,6 +24,22 @@ def utcnow() -> datetime:
 
 def _href_norm(t: dict) -> str:
     return (t.get("href") or "").strip()
+
+
+def _is_informative_href(href: str) -> bool:
+    """True only for links that identify a concrete tender, not a site root."""
+    if not href:
+        return False
+    try:
+        parsed = urlparse(href)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    path = (parsed.path or "").strip()
+    has_specific_path = path not in ("", "/")
+    has_extra_parts = bool((parsed.query or "").strip() or (parsed.fragment or "").strip())
+    return has_specific_path or has_extra_parts
 
 
 def _no_href_key(platform_code: str, t: dict) -> tuple[str, str, str, str, str, str]:
@@ -46,7 +63,7 @@ def _build_filtered_lookup(
     for code, f_items in filtered.items():
         for t in f_items or []:
             h = _href_norm(t)
-            if h:
+            if _is_informative_href(h):
                 filtered_hrefs.add(h)
             else:
                 filtered_keys.add(_no_href_key(code, t))
@@ -60,7 +77,7 @@ def _item_in_filtered(
     filtered_keys: set[tuple[str, str, str, str, str, str]],
 ) -> bool:
     h = _href_norm(t)
-    if h:
+    if _is_informative_href(h):
         return h in filtered_hrefs
     return _no_href_key(platform_code, t) in filtered_keys
 
@@ -173,6 +190,9 @@ def execute_parse_run_sync(run_id: int, trigger_type: str) -> dict:
         _log_and_broadcast(db, run_id, "info", "Начало фильтрации и анализа", stage="filter")
         
         filtered, flat_enriched = filter_pipeline.run_pipeline(snapshot, raw)
+        news_items_for_email = [
+            t for t in flat_enriched if str(t.get("item_type") or "tender").strip().lower() == "news"
+        ]
 
         found_total = sum(len(v or []) for v in raw.values())
         filtered_total = sum(len(v or []) for v in filtered.values())
@@ -215,13 +235,28 @@ def execute_parse_run_sync(run_id: int, trigger_type: str) -> dict:
             )
 
         flat_i = 0
+        seen_items: set[tuple[str, str, str, str]] = set()
         for code, items in raw.items():
             for _t in items:
                 enriched = flat_enriched[flat_i]
                 flat_i += 1
 
                 href = enriched.get("href") or ""
-                passed_filter = _item_in_filtered(code, enriched, filtered_hrefs, filtered_keys)
+                dedupe_key = (
+                    str(code or ""),
+                    str(enriched.get("uniknumber") or "").strip(),
+                    str(href).strip(),
+                    str(enriched.get("name") or "").strip(),
+                )
+                if dedupe_key in seen_items:
+                    continue
+                seen_items.add(dedupe_key)
+                item_type = str(enriched.get("item_type") or "tender").strip().lower()
+                passed_filter = (
+                    False
+                    if item_type != "tender"
+                    else _item_in_filtered(code, enriched, filtered_hrefs, filtered_keys)
+                )
 
                 pk = str(enriched.get("_primary_category_key") or "valuation")
                 _pk_llm, llm = _pick_llm_branch(enriched)
@@ -260,7 +295,7 @@ def execute_parse_run_sync(run_id: int, trigger_type: str) -> dict:
                     ParseRunItem(
                         run_id=run_id,
                         platform_code=code,
-                        item_type="tender",
+                        item_type=item_type if item_type else "tender",
                         href=href,
                         company=enriched.get("company"),
                         name=str(enriched.get("name") or ""),
@@ -270,7 +305,7 @@ def execute_parse_run_sync(run_id: int, trigger_type: str) -> dict:
                         date_to_display=enriched.get("date_to_display"),
                         category=enriched.get("category"),
                         passed_filter=passed_filter,
-                        primary_reason=primary_reason,
+                        primary_reason=("Новость / не тендер" if item_type != "tender" else primary_reason),
                         price_pass=bool(enriched["_price_pass"]) if "_price_pass" in enriched else None,
                         regex_status=str(enriched["_regex_status"])
                         if enriched.get("_regex_status")
@@ -301,7 +336,13 @@ def execute_parse_run_sync(run_id: int, trigger_type: str) -> dict:
         try:
             from app.email.dispatch import send_parse_run_digest_if_configured
 
-            send_parse_run_digest_if_configured(db, run_id, filtered, log_fn=_log_and_broadcast)
+            send_parse_run_digest_if_configured(
+                db,
+                run_id,
+                filtered,
+                news_items=news_items_for_email,
+                log_fn=_log_and_broadcast,
+            )
         except Exception:
             logger.exception("parse run %s: рассылка email завершилась ошибкой", run_id)
         

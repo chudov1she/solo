@@ -12,8 +12,8 @@ import { Label } from "@/components/ui/label"
 
 export default function LoginPage() {
   const router = useRouter()
-  const [email, setEmail] = React.useState("admin@example.com")
-  const [password, setPassword] = React.useState("Jf9#7luhgSa")
+  const [email, setEmail] = React.useState("")
+  const [password, setPassword] = React.useState("")
   const [error, setError] = React.useState<string | null>(null)
   const [isPending, setIsPending] = React.useState(false)
 
@@ -48,13 +48,14 @@ export default function LoginPage() {
           <CardTitle>Вход в Admin Panel</CardTitle>
         </CardHeader>
         <CardContent>
-          <form className="grid gap-4" onSubmit={handleSubmit}>
+          <form className="grid gap-4" onSubmit={handleSubmit} autoComplete="off">
             <div className="grid gap-2">
               <Label htmlFor="email">Email</Label>
               <Input
                 id="email"
                 type="email"
                 required
+                autoComplete="off"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
               />
@@ -66,6 +67,7 @@ export default function LoginPage() {
                 id="password"
                 type="password"
                 required
+                autoComplete="new-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
               />

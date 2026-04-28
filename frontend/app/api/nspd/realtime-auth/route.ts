@@ -12,7 +12,7 @@ type RealtimeAuthResponse = {
   token: string
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const response = await fetch(buildNspdApiUrl("/tasks/realtime-auth"), {
       headers: {
@@ -34,7 +34,11 @@ export async function GET() {
       return NextResponse.json({ message: "Realtime token is missing in response" }, { status: 502 })
     }
 
-    return NextResponse.json(buildNspdRealtimeMetadata(data.token))
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host") || "localhost:3000"
+    const proto = request.headers.get("x-forwarded-proto") || "http"
+    const origin = `${proto}://${host}`
+
+    return NextResponse.json(buildNspdRealtimeMetadata(data.token, origin, "/svc/nspd"))
   } catch (error) {
     const message = error instanceof Error ? error.message : "Realtime auth failed"
     return NextResponse.json({ message }, { status: 502 })

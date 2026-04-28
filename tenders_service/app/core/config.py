@@ -34,11 +34,13 @@ class Settings(BaseSettings):
     browser_headless: bool = False  # false = окно Chromium (удобно отлаживать парсеры)
     browser_timeout_ms: int = 30_000
 
-    proxyapi_api_key: str | None = None
-    proxyapi_model: str = "gemini-2.0-flash-lite"
+    # Ollama Cloud (OpenAI-compatible chat/completions).
+    ollama_cloud_base_url: str = "https://ollama.com"
+    ollama_cloud_api_key: str | None = None
+    ollama_cloud_model: str = "gemma4:31b-cloud"
 
-    # LLM по умолчанию — Ollama (локально). При необходимости ProxyAPI остаётся запасным путём.
-    ollama_base_url: str = "http://127.0.0.1:11434"
+    # Legacy-поля Ollama оставлены для совместимости.
+    ollama_base_url: str = ""
     ollama_model: str = "llama3.2"
 
     # SMTP (секреты и сервер — только из окружения; получатели и вкл/выкл — в настройках сервиса в БД)

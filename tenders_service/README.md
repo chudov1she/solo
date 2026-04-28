@@ -28,7 +28,7 @@ HTTP: заголовок `X-API-Key` или `Authorization: Bearer <ключ>` (
 ## Задачи и LLM
 
 - **`GET/POST /api/v1/tasks`** — сохранённые задачи: имя, список кодов площадок, опционально `days_overrides` по коду. **`POST /api/v1/runs`** с телом `{ "task_id": <id> }` запускает прогон только по выбранным площадкам (в снимке они принудительно включены).
-- **Ollama**: при непустом `OLLAMA_BASE_URL` в `.env` классификация LLM идёт в Ollama (`OLLAMA_MODEL`, по умолчанию `llama3.2`). Если URL пустой — используется ProxyAPI (`PROXYAPI_API_KEY`).
+- **LLM**: используется Ollama Cloud через OpenAI-compatible endpoint (`OLLAMA_CLOUD_BASE_URL`, `OLLAMA_CLOUD_MODEL`, `OLLAMA_CLOUD_API_KEY`).
 
 ## Режимы прогона
 

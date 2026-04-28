@@ -179,10 +179,17 @@ def run_pipeline(
         for it in items:
             t = dict(it)
             t["_platform_code"] = platform_code
+            # По умолчанию считаем, что это тендер. Некоторые источники (ASV, InterRAO) возвращают новости.
+            t["item_type"] = str(t.get("item_type") or "tender").strip().lower()
             flat.append(t)
 
     after_price: list[dict[str, Any]] = []
     for t in flat:
+        if str(t.get("item_type") or "tender").lower() != "tender":
+            # Новости не участвуют в тендерном пайплайне (цена/regex/LLM) и не могут быть "отобраны".
+            t["_price_pass"] = True
+            t["_price_reason"] = None
+            continue
         ok, reason = apply_min_amount(
             t, 
             min_amt, 

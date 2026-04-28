@@ -31,6 +31,7 @@ def init_db() -> None:
     try:
         repair_passed_filter_after_migration(db)
         runtime_settings.seed_app_settings_from_env_defaults(db)
+        runtime_settings.sync_env_controlled_settings(db)
         seed_platforms_if_empty(db)
         seed_llm_profiles_if_empty(db)
         seed_regex_rules_if_empty(db)

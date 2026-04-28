@@ -198,6 +198,7 @@ class AsvParser:
             date_to_display = date_to
             
             tender_data = {
+                'item_type': 'news',
                 'platform': self.platform,
                 'company': company,
                 'name': name,

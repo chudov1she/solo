@@ -31,6 +31,7 @@ export function useTendersWebSocket(onMessage: WsMessageHandler) {
   React.useEffect(() => {
     const wsUrl = buildWsUrl()
     if (!wsUrl) return
+    const resolvedWsUrl = wsUrl
 
     let ws: WebSocket | null = null
     let reconnectTimer: NodeJS.Timeout | null = null
@@ -44,7 +45,7 @@ export function useTendersWebSocket(onMessage: WsMessageHandler) {
         return
       }
 
-      ws = new WebSocket(wsUrl)
+      ws = new WebSocket(resolvedWsUrl)
 
       ws.onopen = () => {
         setIsConnected(true)

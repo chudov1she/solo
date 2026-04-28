@@ -199,6 +199,29 @@ def seed_app_settings_from_env_defaults(db: Session) -> int:
     return inserted
 
 
+def sync_env_controlled_settings(db: Session) -> int:
+    """Force critical runtime mode flags from current env defaults on startup."""
+    defaults = _defaults()
+    controlled_keys = {
+        "task_execution_mode",
+        "api_simulation_mode",
+        "use_map_generation",
+        "playwright_headless",
+    }
+    updated = 0
+    for key in controlled_keys:
+        payload = json.dumps(_coerce_value(key, defaults[key]), ensure_ascii=False)
+        row = db.get(AppSetting, key)
+        if row is None:
+            db.add(AppSetting(key=key, value=payload))
+            updated += 1
+            continue
+        if row.value != payload:
+            row.value = payload
+            updated += 1
+    return updated
+
+
 def refresh_runtime_settings(db: Session | None = None) -> dict[str, Any]:
     """Перечитать БД, объединить с .env и обновить os.environ для карты/Playwright."""
     global _effective

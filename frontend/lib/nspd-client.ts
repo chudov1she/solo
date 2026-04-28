@@ -92,15 +92,18 @@ export async function proxyNspdRequest(request: NextRequest, downstreamPath: str
   })
 }
 
-export function buildNspdRealtimeMetadata(token: string) {
-  const serviceBase = getNspdServiceBaseUrl()
-  const wsOrigin = serviceBase.replace(/^http/i, "ws")
+export function buildNspdRealtimeMetadata(token: string, socketOrigin: string, socketBasePath = "") {
+  const normalizedOrigin = socketOrigin.replace(/\/+$/, "")
+  const socketBase = normalizedOrigin.replace(/^http/i, "ws")
+  const normalizedBasePath = socketBasePath
+    ? `/${socketBasePath.replace(/^\/+|\/+$/g, "")}`
+    : ""
   return {
     token,
-    websocketUrl: `${wsOrigin}${NSPD_API_PREFIX}/tasks/ws/tasks?token=${encodeURIComponent(token)}`,
+    websocketUrl: `${socketBase}${normalizedBasePath}${NSPD_API_PREFIX}/tasks/ws/tasks?token=${encodeURIComponent(token)}`,
     socketIo: {
-      origin: serviceBase,
-      path: "/ws/socket.io",
+      origin: normalizedOrigin,
+      path: `${normalizedBasePath}/ws/socket.io`,
       auth: { token },
     },
   }

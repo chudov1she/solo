@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Any
+from urllib.parse import urlparse
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -38,6 +39,21 @@ def _already_sent_hrefs(db: Session, hrefs: list[str]) -> set[str]:
         return set()
     q = db.query(EmailSentHref.href).filter(EmailSentHref.href.in_(hrefs))
     return {row[0] for row in q.all()}
+
+
+def _is_informative_href(href: str) -> bool:
+    if not href:
+        return False
+    try:
+        parsed = urlparse(href)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    path = (parsed.path or "").strip()
+    has_specific_path = path not in ("", "/")
+    has_extra_parts = bool((parsed.query or "").strip() or (parsed.fragment or "").strip())
+    return has_specific_path or has_extra_parts
 
 
 def _send_smtp_html(
@@ -93,6 +109,7 @@ def send_parse_run_digest_if_configured(
     db: Session,
     run_id: int,
     filtered_by_platform: dict[str, list[dict[str, Any]]],
+    news_items: list[dict[str, Any]] | None = None,
     log_fn: Any | None = None,
 ) -> dict[str, Any]:
     """
@@ -117,6 +134,7 @@ def send_parse_run_digest_if_configured(
 
     subject_base = str(eff.get("email_subject") or "Актуальные тендеры")
     send_empty = bool(eff.get("email_send_empty"))
+    news_items = news_items or []
 
     tenders_dicts: list[dict[str, Any]] = []
     for _code, items in (filtered_by_platform or {}).items():
@@ -130,7 +148,7 @@ def send_parse_run_digest_if_configured(
     hrefs_for_lookup: list[str] = []
     for t in tenders_dicts:
         href = (t.get("href") or "").strip()
-        if href:
+        if _is_informative_href(href):
             if href in seen_href:
                 continue
             seen_href.add(href)
@@ -152,20 +170,54 @@ def send_parse_run_digest_if_configured(
     to_send_dicts: list[dict[str, Any]] = []
     for t in unique_dicts:
         href = (t.get("href") or "").strip()
-        if href:
+        if _is_informative_href(href):
             if href in sent_set:
                 continue
         to_send_dicts.append(t)
 
-    if not to_send_dicts and not send_empty:
-        _log("info", "Почта: нет новых тендеров для рассылки (все ссылки уже отправлялись).")
+    news_unique: list[dict[str, Any]] = []
+    news_seen_href: set[str] = set()
+    news_seen_key: set[tuple[str, str, str, str]] = set()
+    news_hrefs_for_lookup: list[str] = []
+    for n in news_items:
+        if not isinstance(n, dict):
+            continue
+        href = (n.get("href") or "").strip()
+        if _is_informative_href(href):
+            if href in news_seen_href:
+                continue
+            news_seen_href.add(href)
+            news_hrefs_for_lookup.append(href)
+        else:
+            key = (
+                str(n.get("platform") or "").strip(),
+                str(n.get("name") or "").strip(),
+                str(n.get("company") or "").strip(),
+                str(n.get("date_to_display") or "").strip(),
+            )
+            if key in news_seen_key:
+                continue
+            news_seen_key.add(key)
+        news_unique.append(n)
+
+    news_sent_set = _already_sent_hrefs(db, news_hrefs_for_lookup)
+    to_send_news_dicts: list[dict[str, Any]] = []
+    for n in news_unique:
+        href = (n.get("href") or "").strip()
+        if _is_informative_href(href) and href in news_sent_set:
+            continue
+        to_send_news_dicts.append(n)
+
+    if not to_send_dicts and not to_send_news_dicts and not send_empty:
+        _log("info", "Почта: нет новых тендеров/новостей для рассылки (все ссылки уже отправлялись).")
         return {"success": True, "skipped": True, "reason": "nothing_new"}
 
     builder = TenderMailBodyBuilder(subject_base)
-    namespaces = [tender_dict_to_namespace(d) for d in to_send_dicts]
-    body_html = builder.format_body(namespaces, [])
+    tender_namespaces = [tender_dict_to_namespace(d) for d in to_send_dicts]
+    news_namespaces = [tender_dict_to_namespace(d) for d in to_send_news_dicts]
+    body_html = builder.format_body(tender_namespaces, news_namespaces)
     today = date.today().strftime("%d.%m.%Y")
-    if not to_send_dicts and send_empty:
+    if not to_send_dicts and not to_send_news_dicts and send_empty:
         mail_subject = f"{subject_base} - {today} (пусто)"
     else:
         mail_subject = f"{subject_base} - {today}"
@@ -179,8 +231,10 @@ def send_parse_run_digest_if_configured(
 
     now = datetime.now(timezone.utc)
     new_hrefs = 0
-    for t in to_send_dicts:
+    for t in [*to_send_dicts, *to_send_news_dicts]:
         href = (t.get("href") or "").strip()
+        if not _is_informative_href(href):
+            continue
         if not href:
             continue
         db.add(EmailSentHref(href=href, sent_at=now))
@@ -196,11 +250,12 @@ def send_parse_run_digest_if_configured(
 
     _log(
         "success",
-        f"Почта: отправлено ({len(to_send_dicts)} тендеров в письме, записано новых ссылок: {new_hrefs}).",
+        f"Почта: отправлено ({len(to_send_dicts)} тендеров, {len(to_send_news_dicts)} новостей; записано новых ссылок: {new_hrefs}).",
     )
     return {
         "success": True,
         "skipped": False,
         "tenders_in_mail": len(to_send_dicts),
+        "news_in_mail": len(to_send_news_dicts),
         "new_hrefs_recorded": new_hrefs,
     }
