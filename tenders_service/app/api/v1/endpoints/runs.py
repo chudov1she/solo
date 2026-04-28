@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -8,6 +8,11 @@ from app.deps.api_key import require_api_key
 from app.schemas.runs import ParseRunOut, ParseRunTriggerResponse, RunCreateRequest
 from app.services import parse_run_service, tender_task_service
 from app.services.parse_coordinator import coordinator
+from app.services.run_export_service import (
+    XLSX_MEDIA_TYPE,
+    build_run_export_xlsx,
+    content_disposition,
+)
 
 router = APIRouter(prefix="/runs", tags=["Прогоны"], dependencies=[Depends(require_api_key)])
 
@@ -115,6 +120,22 @@ def get_run_logs(
         }
         for log in logs
     ]
+
+
+@router.get("/{run_id}/export-file", summary="Экспорт прогона в Excel")
+def export_run_file(
+    run_id: int,
+    db: Session = Depends(get_db),
+) -> Response:
+    run = parse_run_service.get_run(db, run_id)
+    if not run:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    content, filename = build_run_export_xlsx(db, run)
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": content_disposition(filename)},
+    )
 
 
 @router.delete("/{run_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Удалить прогон")

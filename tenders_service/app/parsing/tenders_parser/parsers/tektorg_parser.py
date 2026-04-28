@@ -31,6 +31,35 @@ class TekTorgParser:
         self.days_back = days_back
         self.platform = "ТЭК торг"
         self.base_url = "https://www.tektorg.ru/procedures"
+
+    @staticmethod
+    def _is_noise_title(value: str) -> bool:
+        text = (value or "").strip().lower()
+        if not text:
+            return True
+        noise = (
+            "узнать стоимость участия",
+            "подробнее",
+            "смотреть",
+        )
+        return any(n in text for n in noise)
+
+    def _extract_title_and_href(self, card) -> tuple[str, str]:
+        """Выбирает корректный title, пропуская CTA-ссылки вида «Узнать стоимость участия»."""
+        links = card.find_all("a", href=re.compile(r'/market/procedures/|/procedures/'))
+        fallback_name = ""
+        fallback_href = ""
+        for link in links:
+            href = link.get("href", "")
+            if href and not href.startswith("http"):
+                href = f"https://www.tektorg.ru{href}"
+            raw_name = link.get_text().strip()
+            if not fallback_name and raw_name:
+                fallback_name, fallback_href = raw_name, href
+            if self._is_noise_title(raw_name):
+                continue
+            return raw_name, href
+        return fallback_name, fallback_href
     
     def _check_keywords(self, tender_data: Dict) -> bool:
         """
@@ -136,15 +165,8 @@ class TekTorgParser:
                     break
         tender_data['uniknumber'] = number
         
-        # Название и ссылка - ищем ссылку на процедуру
-        name_link = card.find("a", href=re.compile(r'/market/procedures/|/procedures/'))
-        name = ""
-        href = ""
-        if name_link:
-            name = name_link.get_text().strip()
-            href = name_link.get("href", "")
-            if href and not href.startswith("http"):
-                href = f"https://www.tektorg.ru{href}"
+        # Название и ссылка - выбираем осмысленный заголовок, а не CTA "Узнать стоимость участия".
+        name, href = self._extract_title_and_href(card)
         tender_data['name'] = name
         tender_data['href'] = href
         

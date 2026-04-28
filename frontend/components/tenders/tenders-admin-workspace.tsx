@@ -35,6 +35,7 @@ import {
   Drawer,
   DrawerContent,
   DrawerDescription,
+  DrawerFooter,
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer"
@@ -59,6 +60,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowReloadHorizontalIcon,
+  Delete02Icon,
+  Download01Icon,
   MoreVerticalIcon,
   RepeatIcon,
   Settings02Icon,
@@ -71,6 +74,7 @@ import { TenderRunDetailPanel } from "@/components/tenders/tender-run-detail-pan
 import { TenderTasksManager } from "@/components/tenders/tender-tasks-manager"
 import { TenderRunStatusBadge } from "@/components/tenders/tender-run-status-badge"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { getRunExportDownloadHref } from "@/lib/tenders-admin-api"
 
 function formatDt(iso: string | null | undefined) {
   if (!iso) {
@@ -530,8 +534,36 @@ export function TendersAdminWorkspace() {
                     run={selectedRun}
                     reloadNonce={detailReloadNonce}
                     onDelete={() => setDeleteConfirmId(selectedRun.id)}
+                    showFooterActions={false}
                   />
                 </div>
+                <DrawerFooter className="shrink-0 border-t bg-background/95 px-3 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.5rem)]">
+                  <div className="flex w-full items-center gap-2">
+                    <Button variant="outline" size="sm" className="h-9 flex-1" asChild>
+                      <a
+                        href={getRunExportDownloadHref(selectedRun.id)}
+                        target="_blank"
+                        rel="noreferrer"
+                        download
+                        className="inline-flex w-full items-center justify-center gap-1"
+                      >
+                        <HugeiconsIcon icon={Download01Icon} strokeWidth={2} className="size-4" />
+                        Экспорт
+                      </a>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      className="h-9 w-9 px-0"
+                      onClick={() => setDeleteConfirmId(selectedRun.id)}
+                      title="Удалить прогон"
+                      aria-label="Удалить прогон"
+                    >
+                      <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} className="size-4" />
+                    </Button>
+                  </div>
+                </DrawerFooter>
               </>
             ) : null}
           </DrawerContent>

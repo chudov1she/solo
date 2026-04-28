@@ -18,9 +18,12 @@ import app.services.task_service as task_service
 from app.services.task_socketio_service import publish_tasks_snapshot_sync
 from app.services.object_storage import ObjectStorageService, guess_content_type
 from app.services import system_state_service
+from app.services.task_run_export_service import build_run_export_xlsx
 
 router = APIRouter(prefix="/tasks", tags=["Задачи"], dependencies=[Depends(require_api_key)])
 HTTP_FALLBACK_TIMEOUT_SECONDS = 15
+
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _source_name_candidates(value: str) -> list[str]:
@@ -124,6 +127,23 @@ def get_task_result_file(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Result file is missing")
     media_type = guess_content_type(local_path) or "application/octet-stream"
     return FileResponse(path=local_path, media_type=media_type, filename=task.report_name)
+
+
+@router.get("/{task_id}/export-file", summary="Полный экспорт прогона в Excel")
+def get_task_export_file(
+    task_id: str,
+    db: Session = Depends(get_db),
+):
+    """Многостраничный XLSX: лист «Прогон», таблица(ы) из превью результата, ошибки, журнал."""
+    task = task_service.get_task(db, task_id)
+    if not task:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    content, filename = build_run_export_xlsx(task)
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": _content_disposition(filename)},
+    )
 
 
 @router.get("/{task_id}/sources/{source_name:path}", summary="Исходный файл задачи")

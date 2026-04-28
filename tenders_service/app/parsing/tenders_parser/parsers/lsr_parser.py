@@ -32,8 +32,8 @@ class LsrParser:
         self.days_back = days_back
         self.platform = "ЛСР"
         self.base_url = "https://zakupki.lsr.ru/tenders"
-        # Список слов для поиска (как в старом коде)
-        self.search_words = ['оценка', 'оценки', 'стоимости', 'оценочной']
+        # Поиск по ключевым словам в парсере отключаем: тематический отбор делает общий pipeline (regex/LLM).
+        self.search_words: list[str] = []
     
     def _check_keywords(self, tender_data: Dict) -> bool:
         """
@@ -196,65 +196,62 @@ class LsrParser:
             # Ждем немного для стабилизации
             await page.wait_for_timeout(2000)
             
-            # Собираем тендеры по каждому поисковому слову
-            all_tenders = []
-            
-            for search_word in self.search_words:
-                logger.info(f"\nПоиск по слову: '{search_word}'")
-                
-                try:
-                    # Находим поле поиска
-                    search_input = page.locator("input[name='subject']")
-                    if await search_input.count() == 0:
-                        logger.warning(f"Поле поиска не найдено для слова '{search_word}'")
+            all_tenders: list[Dict] = []
+            seen_numbers: set[str] = set()
+            page_num = 1
+            max_pages = 25
+
+            while page_num <= max_pages:
+                html_content = await page.content()
+                soup = BeautifulSoup(html_content, 'html.parser')
+
+                tbody = soup.find("tbody")
+                if not tbody:
+                    logger.warning(f"Таблица не найдена на странице {page_num}")
+                    break
+
+                cards = tbody.find_all("tr")
+                logger.info(f"Страница {page_num}: найдено карточек {len(cards)}")
+                if not cards:
+                    break
+
+                added_on_page = 0
+                for i, card in enumerate(cards, 1):
+                    logger.debug(f"Парсинг карточки {i}/{len(cards)} на странице {page_num}")
+                    tender_data = self._parse_card(card)
+                    if not tender_data:
                         continue
-                    
-                    # Очищаем и вводим слово
-                    await search_input.click()
-                    await search_input.clear()
-                    await search_input.fill(search_word)
-                    await page.wait_for_timeout(1000)
-                    
-                    # Нажимаем кнопку поиска
-                    submit_button = page.locator("button.btn.btn-submit.ml-auto")
-                    if await submit_button.count() > 0:
-                        await submit_button.click()
-                        logger.info(f"✓ Выполнен поиск по слову '{search_word}'")
-                    else:
-                        logger.warning(f"Кнопка поиска не найдена для слова '{search_word}'")
+                    number = str(tender_data.get("uniknumber") or "").strip()
+                    if number and number in seen_numbers:
                         continue
-                    
-                    # Ждем загрузки результатов
-                    await page.wait_for_timeout(3000)
-                    
-                    # Получаем HTML
-                    html_content = await page.content()
-                    soup = BeautifulSoup(html_content, 'html.parser')
-                    
-                    # Находим таблицу
-                    tbody = soup.find("tbody")
-                    if not tbody:
-                        logger.warning(f"Таблица не найдена для слова '{search_word}'")
+                    if number:
+                        seen_numbers.add(number)
+                    all_tenders.append(tender_data)
+                    added_on_page += 1
+
+                logger.info(f"Страница {page_num}: добавлено {added_on_page} карточек")
+
+                # Переход на следующую страницу.
+                next_selectors = [
+                    'a[rel="next"]',
+                    '.pagination a[aria-label*="След"]',
+                    '.pagination .next a',
+                ]
+                next_clicked = False
+                for selector in next_selectors:
+                    locator = page.locator(selector)
+                    if await locator.count() == 0:
                         continue
-                    
-                    # Находим все карточки
-                    cards = tbody.find_all("tr")
-                    logger.info(f"Найдено карточек для '{search_word}': {len(cards)}")
-                    
-                    # Парсим карточки
-                    for i, card in enumerate(cards, 1):
-                        logger.debug(f"Парсинг карточки {i}/{len(cards)} для '{search_word}'")
-                        tender_data = self._parse_card(card)
-                        if tender_data:
-                            # Проверяем, нет ли дубликата по uniknumber
-                            if not any(t.get('uniknumber') == tender_data['uniknumber'] for t in all_tenders):
-                                all_tenders.append(tender_data)
-                            else:
-                                logger.debug(f"Тендер {tender_data['uniknumber']} уже добавлен, пропускаем")
-                
-                except Exception as e:
-                    logger.error(f"Ошибка при поиске по слову '{search_word}': {e}")
-                    continue
+                    try:
+                        await locator.first.click()
+                        await page.wait_for_timeout(2500)
+                        next_clicked = True
+                        break
+                    except Exception:
+                        continue
+                if not next_clicked:
+                    break
+                page_num += 1
             
             logger.info(f"\n✓ Парсинг завершен. Всего найдено уникальных тендеров: {len(all_tenders)}")
             return all_tenders

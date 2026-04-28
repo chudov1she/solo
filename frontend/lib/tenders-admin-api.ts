@@ -222,6 +222,10 @@ export function getRunLogs(runId: number, limit = 500): Promise<RunLogEntry[]> {
   return tendersFetch<RunLogEntry[]>(`/runs/${runId}/logs?limit=${limit}`)
 }
 
+export function getRunExportDownloadHref(runId: number): string {
+  return `${BFF}/runs/${runId}/export-file`
+}
+
 export function deleteRun(runId: number): Promise<void> {
   return tendersFetch<void>(`/runs/${runId}`, { method: "DELETE" })
 }

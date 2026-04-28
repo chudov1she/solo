@@ -29,9 +29,9 @@ class B2BCenterParser:
         self.white_list = [word.lower() for word in (white_list or [])]
         self.days_back = days_back
         self.platform = "B2B Center"
-        self.base_urls = [
-            "https://www.b2b-center.ru/market/?f_keyword=%D0%BE%D1%86%D0%B5%D0%BD%D0%BA%D0%B0&searching=1&company_type=2&price_currency=0&date=1&trade=all&order_by=1&order_by_prev=0&order_dir_prev=0#search-result"
-        ]
+        # Не ограничиваемся поиском только по слову "оценка":
+        # тематический отбор далее делает pipeline regex/LLM.
+        self.base_url = "https://www.b2b-center.ru/market/?searching=1&company_type=2&price_currency=0&date=1&trade=all&order_by=1"
     
     def _check_keywords(self, tender_data: Dict) -> bool:
         """
@@ -190,43 +190,53 @@ class B2BCenterParser:
         all_tenders = []
         
         try:
-            for i, url in enumerate(self.base_urls, 1):
+            page_num = 1
+            max_pages = 30
+            seen_hrefs: set[str] = set()
+            while page_num <= max_pages:
+                url = f"{self.base_url}&page={page_num}#search-result"
                 logger.info(f"\n{'='*50}")
-                logger.info(f"Обработка страницы {i} из {len(self.base_urls)}")
+                logger.info(f"Обработка страницы {page_num}")
                 logger.info(f"{'='*50}")
                 logger.info(f"Переход на страницу: {url}")
-                
+
                 await page.goto(url, wait_until='domcontentloaded', timeout=60000)
-                
-                # Ждем загрузки таблицы
                 try:
                     await page.wait_for_selector('tbody', timeout=30000)
-                    logger.info("✓ Страница загружена")
                 except Exception as e:
-                    logger.warning(f"⚠ Не удалось загрузить таблицу на странице {i}: {e}")
-                    continue
-                
-                # Получаем HTML
+                    logger.warning(f"Не удалось загрузить таблицу на странице {page_num}: {e}")
+                    break
+
                 html_content = await page.content()
                 soup = BeautifulSoup(html_content, 'html.parser')
-                
-                # Находим tbody и все строки
                 tbody = soup.find("tbody")
                 if not tbody:
-                    logger.warning(f"Не найден tbody на странице {i}")
-                    continue
-                
+                    logger.warning(f"Не найден tbody на странице {page_num}")
+                    break
+
                 cards = tbody.find_all("tr")
-                logger.info(f"Найдено карточек на странице {i}: {len(cards)}")
-                
+                logger.info(f"Найдено карточек на странице {page_num}: {len(cards)}")
+                if not cards:
+                    break
+
+                added = 0
                 for j, card in enumerate(cards, 1):
                     tender_data = self._parse_card(card)
-                    if tender_data:
-                        all_tenders.append(tender_data)
-                        logger.debug(f"  [{i}-{j}] Добавлен тендер: {tender_data.get('name')[:50]}...")
-                
-                # Небольшая пауза между страницами
-                await page.wait_for_timeout(1000)
+                    if not tender_data:
+                        continue
+                    href = str(tender_data.get("href") or "").strip()
+                    if href and href in seen_hrefs:
+                        continue
+                    if href:
+                        seen_hrefs.add(href)
+                    all_tenders.append(tender_data)
+                    added += 1
+                    logger.debug(f"  [{page_num}-{j}] Добавлен тендер: {tender_data.get('name')[:50]}...")
+
+                if added == 0:
+                    break
+                page_num += 1
+                await page.wait_for_timeout(800)
             
             logger.info(f"\n✓ Всего успешно распарсено тендеров: {len(all_tenders)}")
             return all_tenders

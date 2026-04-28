@@ -147,6 +147,11 @@ export function nspdTaskResultDownloadHref(taskId: string): string {
   return `${PREFIX}/tasks/${encodeURIComponent(taskId)}/result-file`
 }
 
+/** Полный экспорт прогона (метаданные + таблица результата + ошибки + журнал). */
+export function nspdTaskExportDownloadHref(taskId: string): string {
+  return `${PREFIX}/tasks/${encodeURIComponent(taskId)}/export-file`
+}
+
 export function nspdTaskSourceDownloadHref(taskId: string, sourceName: string): string {
   const encoded = sourceName
     .split("/")

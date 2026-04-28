@@ -1,12 +1,13 @@
 "use client"
 
 import * as React from "react"
-import { Delete02Icon, LinkSquare02Icon, Loading03Icon } from "@hugeicons/core-free-icons"
+import { Delete02Icon, Download01Icon, LinkSquare02Icon, Loading03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { CardFooter } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -27,7 +28,13 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import type { ParseRunRow, RunPlatformStat, RunItem, RunLogEntry } from "@/lib/tenders-types"
-import { getRunPlatformStats, getRunItems, getRunLogs, listPlatforms } from "@/lib/tenders-admin-api"
+import {
+  getRunExportDownloadHref,
+  getRunPlatformStats,
+  getRunItems,
+  getRunLogs,
+  listPlatforms,
+} from "@/lib/tenders-admin-api"
 import { TenderRunStatusBadge } from "@/components/tenders/tender-run-status-badge"
 import { useTendersWebSocket } from "@/hooks/use-tenders-ws"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -107,12 +114,14 @@ export type TenderRunDetailPanelProps = {
   /** Увеличивается родителем для перезагрузки данных панели без F5 */
   reloadNonce?: number
   onDelete: () => void
+  showFooterActions?: boolean
 }
 
 export function TenderRunDetailPanel({
   run,
   reloadNonce = 0,
   onDelete,
+  showFooterActions = true,
 }: TenderRunDetailPanelProps) {
   const ITEMS_PAGE_SIZE = 50
   const isMobile = useIsMobile()
@@ -331,7 +340,7 @@ export function TenderRunDetailPanel({
       <div
         className={cn(
           "min-h-0 flex-1 space-y-4",
-          isMobile ? "space-y-3 px-0 py-1" : "overflow-y-auto overscroll-contain p-4 md:p-6",
+          isMobile ? "space-y-3 px-0 pt-1 pb-24" : "overflow-y-auto overscroll-contain p-4 pb-24 md:p-6 md:pb-24",
         )}
       >
         <div className="space-y-2">
@@ -349,16 +358,6 @@ export function TenderRunDetailPanel({
               )}
             >
               <TenderRunStatusBadge status={liveRun.status} />
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-destructive hover:text-destructive"
-                onClick={onDelete}
-              >
-                <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} className="size-4" />
-                Удалить
-              </Button>
             </div>
           </div>
 
@@ -793,6 +792,35 @@ export function TenderRunDetailPanel({
           </TabsContent>
         </Tabs>
       </div>
+      {showFooterActions ? (
+        <CardFooter className="sticky bottom-0 z-20 border-t bg-background/95 px-3 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.5rem)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
+          <div className="flex w-full items-center gap-2 px-0">
+            <Button variant="outline" size="sm" className="h-9 flex-1" asChild>
+              <a
+                href={getRunExportDownloadHref(run.id)}
+                target="_blank"
+                rel="noreferrer"
+                download
+                className="inline-flex w-full items-center justify-center gap-1"
+              >
+                <HugeiconsIcon icon={Download01Icon} strokeWidth={2} className="size-4" />
+                Экспорт
+              </a>
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="h-9 w-9 px-0"
+              onClick={onDelete}
+              title="Удалить прогон"
+              aria-label="Удалить прогон"
+            >
+              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} className="size-4" />
+            </Button>
+          </div>
+        </CardFooter>
+      ) : null}
     </div>
   )
 }

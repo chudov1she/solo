@@ -24,6 +24,17 @@ class FabrikantParser:
         self.platform = "Фабрикант"
         self.base_url = "https://www.fabrikant.ru/procedure/search"
 
+    def _build_url(self, page_number: int, date_from_str: str, date_to_str: str) -> str:
+        return (
+            f"{self.base_url}?"
+            f"date_publication_from={date_from_str}&"
+            f"date_publication_to={date_to_str}&"
+            f"page_number={page_number}&"
+            f"price_from={MIN_PRICE}.00&"
+            f"query=оценк&"
+            f"page_limit=40"
+        )
+
     def _parse_card(self, card) -> Optional[Dict]:
         """
         Парсинг одной карточки тендера
@@ -155,47 +166,48 @@ class FabrikantParser:
             date_from_str = start_date.strftime("%Y-%m-%d")
             date_to_str = today.strftime("%Y-%m-%d")
             
-            # Формируем URL с параметрами
-            # query=%D0%BE%D1%86%D0%B5%D0%BD%D0%BA -> это "оценк" URL-encoded
-            # Можно передать параметры через params, но проще собрать строку, если структура жесткая
-            url = (
-                f"{self.base_url}?"
-                f"date_publication_from={date_from_str}&"
-                f"date_publication_to={date_to_str}&"
-                f"page_number=1&"
-                f"price_from={MIN_PRICE}.00&"
-                f"query=оценк&"
-                f"page_limit=40"
-            )
-            
-            logger.info(f"Переход на страницу: {url}")
-            await page.goto(url, wait_until='domcontentloaded', timeout=60000)
-            
-            # Ждем загрузки карточек
-            # Селектор карточки: div[data-slot="card"]
-            logger.info("Ожидание загрузки результатов...")
-            try:
-                await page.wait_for_selector('div[data-slot="card"]', timeout=20000)
-            except:
-                logger.warning("Карточки не найдены или таймаут ожидания.")
-                # Возможно, ничего не найдено. Проверим наличие текста "Ничего не найдено" или подобного, если нужно.
-                # Но пока просто вернем пустой список, если таймаут
-                return []
-            
-            await asyncio.sleep(random.uniform(2, 4))
-            
-            # Парсим контент
-            html_content = await page.content()
-            soup = BeautifulSoup(html_content, 'html.parser')
-            
-            cards = soup.find_all('div', attrs={'data-slot': 'card'})
-            logger.info(f"Найдено карточек: {len(cards)}")
-            
-            all_tenders = []
-            for card in cards:
-                tender_data = self._parse_card(card)
-                if tender_data:
+            all_tenders: list[Dict] = []
+            seen_numbers: set[str] = set()
+            page_number = 1
+            max_pages = 30
+
+            while page_number <= max_pages:
+                url = self._build_url(page_number, date_from_str, date_to_str)
+                logger.info(f"Переход на страницу {page_number}: {url}")
+                await page.goto(url, wait_until='domcontentloaded', timeout=60000)
+                logger.info("Ожидание загрузки результатов...")
+                try:
+                    await page.wait_for_selector('div[data-slot="card"]', timeout=20000)
+                except Exception:
+                    if page_number == 1:
+                        logger.warning("Карточки не найдены или таймаут ожидания.")
+                    break
+
+                await asyncio.sleep(random.uniform(1, 2))
+                html_content = await page.content()
+                soup = BeautifulSoup(html_content, 'html.parser')
+
+                cards = soup.find_all('div', attrs={'data-slot': 'card'})
+                logger.info(f"Страница {page_number}: найдено карточек {len(cards)}")
+                if not cards:
+                    break
+
+                added = 0
+                for card in cards:
+                    tender_data = self._parse_card(card)
+                    if not tender_data:
+                        continue
+                    number = str(tender_data.get("uniknumber") or "").strip()
+                    if number and number in seen_numbers:
+                        continue
+                    if number:
+                        seen_numbers.add(number)
                     all_tenders.append(tender_data)
+                    added += 1
+
+                if added == 0:
+                    break
+                page_number += 1
             
             logger.info(f"Всего обработано тендеров: {len(all_tenders)}")
             return all_tenders

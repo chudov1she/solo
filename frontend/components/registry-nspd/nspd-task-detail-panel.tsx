@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/table"
 import {
   nspdPreviewAssetSrc,
+  nspdTaskExportDownloadHref,
   nspdTaskResultDownloadHref,
   nspdTaskSourceDownloadHref,
 } from "@/lib/nspd-tasks-api"
@@ -403,6 +404,18 @@ export function NspdTaskDetailPanel({
       <div className="border-t bg-muted/10 p-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" asChild>
+              <a
+                href={nspdTaskExportDownloadHref(task.id)}
+                target="_blank"
+                rel="noreferrer"
+                download
+                className="inline-flex items-center gap-1"
+              >
+                <HugeiconsIcon icon={Download01Icon} strokeWidth={2} className="size-4" />
+                Экспорт Excel
+              </a>
+            </Button>
             <Button type="button" variant="outline" size="sm" onClick={() => onRefresh()} disabled={isRefreshing}>
               {isRefreshing ? (
                 <HugeiconsIcon icon={Loading03Icon} strokeWidth={2} className="size-4 animate-spin" />

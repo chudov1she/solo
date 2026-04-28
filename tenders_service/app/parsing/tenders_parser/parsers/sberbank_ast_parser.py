@@ -2,6 +2,7 @@ import logging
 import asyncio
 import random
 import os
+import re
 from typing import List, Dict, Optional
 from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
@@ -28,7 +29,9 @@ class SberbankAstParser:
         self.white_list = [word.lower() for word in (white_list or [])]
         self.days_back = days_back
         self.platform = "Сбербанк АСТ"
-        self.base_url = "https://www.sberbank-ast.ru/UnitedPurchaseList.aspx"
+        # Актуальный листинг UTP; старый URL оставляем как fallback в случае редиректа/блокировки.
+        self.base_url = "https://utp.sberbank-ast.ru/Main/List/UnitedPurchaseListNew"
+        self.legacy_url = "https://www.sberbank-ast.ru/UnitedPurchaseList.aspx"
 
     def _parse_row(self, div) -> Optional[Dict]:
         """
@@ -58,11 +61,20 @@ class SberbankAstParser:
             # Ссылка: input[content="leaf:objectHrefTerm"]
             href_input = main_row.find('input', attrs={'content': 'leaf:objectHrefTerm'})
             if href_input and href_input.get('value'):
-                tender_data['href'] = href_input.get('value')
+                href_val = href_input.get('value')
+                if href_val and href_val.startswith("http"):
+                    tender_data['href'] = href_val
+                elif href_val:
+                    tender_data['href'] = f"https://utp.sberbank-ast.ru{href_val}"
             else:
-                # Попробуем найти ссылку в номере, если она там есть (в примере onclick)
-                # Но лучше искать input
-                pass
+                # Fallback для новой вёрстки: ищем первую осмысленную ссылку закупки.
+                href_link = main_row.find("a", href=True)
+                if href_link:
+                    href_val = href_link.get("href")
+                    if href_val and href_val.startswith("http"):
+                        tender_data["href"] = href_val
+                    elif href_val:
+                        tender_data["href"] = f"https://utp.sberbank-ast.ru{href_val}"
                 
             if not tender_data.get('href'):
                 return None
@@ -73,7 +85,9 @@ class SberbankAstParser:
             if name_span:
                 tender_data['name'] = name_span.get_text().strip()
             else:
-                tender_data['name'] = "Без названия"
+                # Fallback для новой вёрстки.
+                name_link = main_row.find("a", href=True)
+                tender_data['name'] = name_link.get_text().strip() if name_link else "Без названия"
                 
             # --- Компания (Заказчик) ---
             # div.es-el-org-name
@@ -81,7 +95,12 @@ class SberbankAstParser:
             if org_div:
                 tender_data['company'] = org_div.get_text().strip()
             else:
-                tender_data['company'] = "Не указан"
+                org_hint = main_row.find(string=re.compile(r"Заказчик", re.IGNORECASE))
+                if org_hint and org_hint.parent:
+                    sib = org_hint.parent.find_next("span")
+                    tender_data['company'] = sib.get_text().strip() if sib else "Не указан"
+                else:
+                    tender_data['company'] = "Не указан"
                 
             # --- Цена ---
             # span.es-el-amount
@@ -137,6 +156,42 @@ class SberbankAstParser:
             logger.error(f"Ошибка при парсинге блока Сбербанк АСТ: {e}")
             return None
 
+    def _parse_generic_rows(self, soup: BeautifulSoup) -> list[Dict]:
+        """Fallback для новой верстки, когда legacy-блоки .purch-reestr-tbl-div недоступны."""
+        out: list[Dict] = []
+        seen_hrefs: set[str] = set()
+        links = soup.find_all("a", href=True)
+        for link in links:
+            href = str(link.get("href") or "").strip()
+            if not href:
+                continue
+            href_low = href.lower()
+            if "purchase" not in href_low and "trade" not in href_low and "objectcard" not in href_low:
+                continue
+            full_href = href if href.startswith("http") else f"https://utp.sberbank-ast.ru{href}"
+            if full_href in seen_hrefs:
+                continue
+            title = link.get_text().strip()
+            if not title or len(title) < 6:
+                continue
+            container = link.find_parent("tr") or link.find_parent("div") or link.parent
+            row_text = " ".join(container.get_text(" ", strip=True).split()) if container else title
+            number_match = re.search(r"(?:№\s*|N\s*)([\w\-./]+)", row_text)
+            out.append(
+                {
+                    "platform": self.platform,
+                    "href": full_href,
+                    "name": title,
+                    "uniknumber": number_match.group(1) if number_match else "",
+                    "company": "Не указан",
+                    "sum": None,
+                    "price_display": "Не указана",
+                    "date_to_display": "",
+                }
+            )
+            seen_hrefs.add(full_href)
+        return out
+
     async def parse(self) -> List[Dict]:
         """
         Основной метод парсинга
@@ -155,17 +210,24 @@ class SberbankAstParser:
             
             # Ждем появления поисковой строки
             logger.info("Ожидание элементов поиска...")
-            await page.wait_for_selector('#searchInput', timeout=30000)
-            await asyncio.sleep(random.uniform(1, 2))
+            has_search = True
+            try:
+                await page.wait_for_selector('#searchInput', timeout=15000)
+                await asyncio.sleep(random.uniform(1, 2))
+            except Exception:
+                # В новой версии страницы может быть иная панель фильтров.
+                has_search = False
+                logger.info("Поле #searchInput не найдено, продолжаем без UI-фильтров страницы")
             
             # Открываем фильтры
-            logger.info("Открытие фильтров...")
-            # Кнопка "Добавить/изменить"
-            await page.click('button.simple-button.orange-background')
-            await asyncio.sleep(random.uniform(2, 3)) # Ждем анимации открытия
-            
-            # Ждем появления полей дат
-            await page.wait_for_selector('#PublicDateMin', timeout=10000)
+            if has_search:
+                logger.info("Открытие фильтров...")
+                # Кнопка "Добавить/изменить"
+                await page.click('button.simple-button.orange-background')
+                await asyncio.sleep(random.uniform(2, 3)) # Ждем анимации открытия
+                
+                # Ждем появления полей дат
+                await page.wait_for_selector('#PublicDateMin', timeout=10000)
             
             # Вычисляем даты
             today = datetime.now()
@@ -180,18 +242,19 @@ class SberbankAstParser:
             
             # Заполняем даты
             # Используем type для имитации ввода пользователя, так как там маска
-            await page.click('#PublicDateMin')
-            await page.fill('#PublicDateMin', date_from_str)
-            await page.press('#PublicDateMin', 'Tab') # Переход на следующее поле
-            await asyncio.sleep(random.uniform(0.5, 1.5))
-            
-            await page.click('#PublicDateMax')
-            await page.fill('#PublicDateMax', date_to_str)
-            await page.press('#PublicDateMax', 'Tab') # Уход с поля для валидации
-            await asyncio.sleep(random.uniform(1, 2))
+            if has_search:
+                await page.click('#PublicDateMin')
+                await page.fill('#PublicDateMin', date_from_str)
+                await page.press('#PublicDateMin', 'Tab') # Переход на следующее поле
+                await asyncio.sleep(random.uniform(0.5, 1.5))
+                
+                await page.click('#PublicDateMax')
+                await page.fill('#PublicDateMax', date_to_str)
+                await page.press('#PublicDateMax', 'Tab') # Уход с поля для валидации
+                await asyncio.sleep(random.uniform(1, 2))
             
             # Заполняем минимальную цену, если она больше 0
-            if MIN_PRICE > 0:
+            if has_search and MIN_PRICE > 0:
                 logger.info(f"Установка фильтра по минимальной цене: {MIN_PRICE}")
                 # Ищем поле ввода минимальной цены
                 price_input_selector = 'tr[esfiltername="Начальная цена"] input[content="leaf:minvalue"]'
@@ -205,10 +268,11 @@ class SberbankAstParser:
                     logger.warning(f"Не удалось установить фильтр цены: {e}")
             
             # Нажимаем поиск (кнопка "Поиск >")
-            logger.info("Запуск поиска...")
-            # Ждем пока кнопка станет доступной (если была заблокирована валидацией)
-            await page.wait_for_selector('button.mainSearchBar-find', state='visible')
-            await page.click('button.mainSearchBar-find')
+            if has_search:
+                logger.info("Запуск поиска...")
+                # Ждем пока кнопка станет доступной (если была заблокирована валидацией)
+                await page.wait_for_selector('button.mainSearchBar-find', state='visible')
+                await page.click('button.mainSearchBar-find')
             
             # Ждем результатов
             # Либо таблица с результатами, либо сообщение, что ничего не найдено
@@ -218,6 +282,7 @@ class SberbankAstParser:
             # Дополнительная пауза перед проверкой результатов, так как поиск ajax
             await asyncio.sleep(random.uniform(3, 5))
             
+            legacy_layout = True
             try:
                 # Ждем либо результатов, либо (возможно) индикатора отсутствия
                 # .purch-reestr-tbl-div - класс блока с тендером
@@ -254,8 +319,8 @@ class SberbankAstParser:
                     logger.warning(f"Не удалось изменить количество элементов на странице: {e}")
                     
             except Exception as e:
-                logger.warning(f"Результаты не найдены или таймаут: {e}")
-                return []
+                legacy_layout = False
+                logger.warning(f"Legacy-результаты не найдены: {e}. Пробуем fallback новой верстки.")
             
             all_tenders = []
             page_num = 1
@@ -274,11 +339,19 @@ class SberbankAstParser:
                 soup = BeautifulSoup(html_content, 'html.parser')
                 
                 # Блоки тендеров
-                tender_divs = soup.find_all('div', class_='purch-reestr-tbl-div')
-                logger.info(f"На странице {page_num} найдено элементов: {len(tender_divs)}")
-                
-                if not tender_divs:
-                    logger.info("Тендеры на странице не найдены, завершаем.")
+                tender_divs = soup.find_all('div', class_='purch-reestr-tbl-div') if legacy_layout else []
+                if legacy_layout:
+                    logger.info(f"На странице {page_num} найдено элементов legacy: {len(tender_divs)}")
+                    if not tender_divs:
+                        logger.info("Тендеры в legacy-верстке не найдены, завершаем.")
+                        break
+                else:
+                    generic_items = self._parse_generic_rows(soup)
+                    logger.info(f"На странице {page_num} fallback-элементов: {len(generic_items)}")
+                    if not generic_items:
+                        break
+                    all_tenders.extend(generic_items)
+                    # Для fallback пока без надежной пагинации: лучше вернуть 1-ю страницу, чем 0 результатов.
                     break
                 
                 page_tenders_count = 0
