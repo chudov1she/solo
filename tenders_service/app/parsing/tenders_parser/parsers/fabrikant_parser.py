@@ -1,6 +1,7 @@
 import logging
 import asyncio
 import random
+import re
 from typing import List, Dict, Optional
 from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
@@ -31,9 +32,18 @@ class FabrikantParser:
             f"date_publication_to={date_to_str}&"
             f"page_number={page_number}&"
             f"price_from={MIN_PRICE}.00&"
-            f"query=оценк&"
             f"page_limit=40"
         )
+
+    def _is_in_date_window(self, date_value: datetime | None) -> bool:
+        """
+        Проверяет, попадает ли дата публикации в окно days_back.
+        """
+        if not date_value:
+            return False
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        lower_bound = today - timedelta(days=self.days_back)
+        return date_value.date() >= lower_bound.date()
 
     def _parse_card(self, card) -> Optional[Dict]:
         """
@@ -115,6 +125,7 @@ class FabrikantParser:
                 
             # --- Даты ---
             # Дата публикации
+            pub_dt: datetime | None = None
             pub_date_label = card.find('div', string="Дата публикации")
             if pub_date_label:
                 pub_date_val = pub_date_label.find_next_sibling('div')
@@ -122,11 +133,36 @@ class FabrikantParser:
                     date_str = pub_date_val.get_text().strip()
                     tender_data['date_published_display'] = date_str
                     try:
-                        # 06.03.2026 15:01
-                        dt = datetime.strptime(date_str, "%d.%m.%Y %H:%M")
-                        tender_data['date_published'] = dt.strftime("%Y-%m-%d")
+                        pub_dt = datetime.strptime(date_str, "%d.%m.%Y %H:%M")
+                        tender_data['date_published'] = pub_dt.strftime("%Y-%m-%d")
                     except:
-                        pass
+                        pub_dt = None
+            
+            # Fallback: если лейбл изменился, ищем первую дату+время в карточке.
+            if pub_dt is None:
+                card_text = card.get_text(" ", strip=True)
+                m = None
+                # Если есть "Дата публикации", берем ближайшую дату после этого текста.
+                marker = "Дата публикации"
+                if marker in card_text:
+                    tail = card_text.split(marker, 1)[1]
+                    m = re.search(r"(\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2})", tail)
+                if m is None:
+                    m = re.search(r"(\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2})", card_text)
+                if m:
+                    date_str = m.group(1).strip()
+                    tender_data['date_published_display'] = date_str
+                    try:
+                        pub_dt = datetime.strptime(date_str, "%d.%m.%Y %H:%M")
+                        tender_data['date_published'] = pub_dt.strftime("%Y-%m-%d")
+                    except Exception:
+                        pub_dt = None
+
+            # Строгая фильтрация по дате публикации для задачи "по дням".
+            if pub_dt is None:
+                return None
+            if not self._is_in_date_window(pub_dt):
+                return None
             
             # Дата окончания приёма заявок
             end_date_label = card.find('div', string="Дата окончания приёма заявок")
@@ -159,20 +195,17 @@ class FabrikantParser:
         page = await self.browser_manager.new_page()
         
         try:
-            # Вычисляем даты
             today = datetime.now()
-            start_date = today - timedelta(days=self.days_back)
-            
-            date_from_str = start_date.strftime("%Y-%m-%d")
-            date_to_str = today.strftime("%Y-%m-%d")
-            
+            lower_bound = (today - timedelta(days=self.days_back)).strftime("%Y-%m-%d")
+            upper_bound = today.strftime("%Y-%m-%d")
+
             all_tenders: list[Dict] = []
             seen_numbers: set[str] = set()
             page_number = 1
             max_pages = 30
 
             while page_number <= max_pages:
-                url = self._build_url(page_number, date_from_str, date_to_str)
+                url = self._build_url(page_number, lower_bound, upper_bound)
                 logger.info(f"Переход на страницу {page_number}: {url}")
                 await page.goto(url, wait_until='domcontentloaded', timeout=60000)
                 logger.info("Ожидание загрузки результатов...")
@@ -193,10 +226,29 @@ class FabrikantParser:
                     break
 
                 added = 0
+                should_stop_by_date = False
                 for card in cards:
                     tender_data = self._parse_card(card)
                     if not tender_data:
                         continue
+
+                    pub_display = str(tender_data.get("date_published_display") or "").strip()
+                    pub_dt = None
+                    if pub_display:
+                        try:
+                            pub_dt = datetime.strptime(pub_display, "%d.%m.%Y %H:%M")
+                        except Exception:
+                            pub_dt = None
+
+                    # Ранний stop: список идет от новых к старым.
+                    # Как только встретили дату вне окна — дальше страницы не нужны.
+                    if pub_dt and not self._is_in_date_window(pub_dt):
+                        logger.info(
+                            f"Страница {page_number}: встретили дату {pub_dt.strftime('%d.%m.%Y')} вне окна days_back={self.days_back}. Останавливаем парсинг."
+                        )
+                        should_stop_by_date = True
+                        break
+
                     number = str(tender_data.get("uniknumber") or "").strip()
                     if number and number in seen_numbers:
                         continue
@@ -205,6 +257,8 @@ class FabrikantParser:
                     all_tenders.append(tender_data)
                     added += 1
 
+                if should_stop_by_date:
+                    break
                 if added == 0:
                     break
                 page_number += 1

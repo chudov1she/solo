@@ -22,7 +22,7 @@ class InterRaoParser:
             browser_manager: Менеджер браузера
             black_list: Черный список ключевых слов (не используется для Интер РАО)
             white_list: Белый список ключевых слов
-            days_back: Количество дней назад для парсинга (не используется, т.к. дата публикации не доступна)
+            days_back: Количество дней назад для парсинга (дата публикации на площадке недоступна)
         """
         self.browser_manager = browser_manager
         self.black_list = [word.lower() for word in (black_list or [])]
@@ -136,6 +136,20 @@ class InterRaoParser:
         except Exception as e:
             logger.error(f"Ошибка парсинга карточки Интер РАО: {e}")
             return None
+
+    def _is_actual_by_deadline(self, tender_data: Dict) -> bool:
+        """
+        Для Интер РАО ориентируемся на дату окончания:
+        оставляем только актуальные позиции (с дедлайном сегодня или позже).
+        """
+        date_to_text = (tender_data.get("date_to") or "").strip()
+        if not date_to_text:
+            return True
+        date_to_obj = self._parse_date(date_to_text)
+        if not date_to_obj:
+            return True
+        today = datetime.now().date()
+        return date_to_obj.date() >= today
     
     async def parse(self) -> List[Dict]:
         """
@@ -174,6 +188,14 @@ class InterRaoParser:
             for i, card in enumerate(cards, 1):
                 tender_data = self._parse_card(card)
                 if tender_data:
+                    if not self._is_actual_by_deadline(tender_data):
+                        logger.debug(
+                            "  [%s] Пропущен неактуальный тендер (date_to=%s): %s",
+                            i,
+                            tender_data.get("date_to"),
+                            (tender_data.get("name") or "")[:80],
+                        )
+                        continue
                     all_tenders.append(tender_data)
                     logger.debug(f"  [{i}] Добавлен тендер: {tender_data.get('name')[:50]}...")
             

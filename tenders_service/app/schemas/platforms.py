@@ -24,3 +24,16 @@ class PlatformPatch(BaseModel):
     days_back: int | None = Field(default=None, ge=0, le=365)
     display_name: str | None = Field(default=None, max_length=200)
     config_json: str | None = None
+
+
+class PlatformFreshnessOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    display_name: str
+    enabled: bool
+    status: str
+    severity: str
+    message: str
+    last_success_at: str | None = None
+    age_hours: float | None = None

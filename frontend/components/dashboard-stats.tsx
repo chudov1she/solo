@@ -4,8 +4,8 @@ import * as React from "react"
 
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { listRuns, listSchedulerJobs } from "@/lib/tenders-admin-api"
-import type { ParseRunRow, SchedulerJobRow } from "@/lib/tenders-types"
+import { listPlatformFreshness, listRuns, listSchedulerJobs } from "@/lib/tenders-admin-api"
+import type { ParseRunRow, PlatformFreshnessRow, SchedulerJobRow } from "@/lib/tenders-types"
 import { listNspdTasks } from "@/lib/nspd-tasks-api"
 import type { NspdTask, NspdTaskStatus } from "@/lib/nspd-task-types"
 import { parseRunStatusLabelRu } from "@/components/tenders/tender-run-status-badge"
@@ -98,18 +98,21 @@ export function DashboardStats() {
   const [nspdTasks, setNspdTasks] = React.useState<NspdTask[] | null>(null)
   const [runs, setRuns] = React.useState<ParseRunRow[] | null>(null)
   const [schedulerJobs, setSchedulerJobs] = React.useState<SchedulerJobRow[] | null>(null)
+  const [platformFreshness, setPlatformFreshness] = React.useState<PlatformFreshnessRow[] | null>(null)
 
   const [errs, setErrs] = React.useState<{
     nspd?: string
     tenders?: string
     scheduler?: string
+    platformFreshness?: string
   }>({})
 
   const loadHeavy = React.useCallback(async () => {
-    const [nspdR, runsR, jobsR] = await Promise.allSettled([
+    const [nspdR, runsR, jobsR, freshnessR] = await Promise.allSettled([
       listNspdTasks(),
       listRuns(200),
       listSchedulerJobs(),
+      listPlatformFreshness(24, 48, true),
     ])
 
     if (nspdR.status === "fulfilled") {
@@ -138,6 +141,12 @@ export function DashboardStats() {
       setSchedulerJobs(null)
     }
 
+    if (freshnessR.status === "fulfilled") {
+      setPlatformFreshness(freshnessR.value)
+    } else {
+      setPlatformFreshness(null)
+    }
+
     setErrs((prev) => {
       const next = { ...prev }
       if (nspdR.status === "fulfilled") {
@@ -158,6 +167,12 @@ export function DashboardStats() {
         next.scheduler =
           jobsR.reason instanceof Error ? jobsR.reason.message : String(jobsR.reason)
       }
+      if (freshnessR.status === "fulfilled") {
+        delete next.platformFreshness
+      } else {
+        next.platformFreshness =
+          freshnessR.reason instanceof Error ? freshnessR.reason.message : String(freshnessR.reason)
+      }
       return next
     })
 
@@ -176,6 +191,11 @@ export function DashboardStats() {
     nspdTasks?.filter((t) => t.status === "processing" || t.status === "pending").length ?? null
 
   const runsByStatus = runs ? aggregateRunStatus(runs) : null
+  const platformIssues = React.useMemo(
+    () => (platformFreshness ?? []).filter((p) => p.status === "warning" || p.status === "error" || p.status === "unknown"),
+    [platformFreshness],
+  )
+  const platformErrorCount = platformIssues.filter((p) => p.status === "error").length
 
   const muted = !ready ? "text-muted-foreground/80" : ""
 
@@ -227,9 +247,9 @@ export function DashboardStats() {
         </Card>
       </div>
 
-      {(liveParseError || errs.nspd || errs.tenders || errs.scheduler) && (
+      {(liveParseError || errs.nspd || errs.tenders || errs.scheduler || errs.platformFreshness) && (
         <div className="rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive">
-          {[liveParseError && `Тендеры (состояние): ${liveParseError}`, errs.nspd, errs.tenders, errs.scheduler]
+          {[liveParseError && `Тендеры (состояние): ${liveParseError}`, errs.nspd, errs.tenders, errs.scheduler, errs.platformFreshness]
             .filter(Boolean)
             .join(" · ")}
         </div>
@@ -292,6 +312,59 @@ export function DashboardStats() {
           </CardContent>
         </Card>
       </div>
+
+      <Card className="border-border/60 shadow-none">
+        <CardHeader className="gap-2 space-y-0">
+          <CardTitle className="font-heading text-base">Состояние площадок</CardTitle>
+          <CardDescription>Предупреждения и ошибки, если сбор не был успешным 24/48 часов</CardDescription>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <div className="mb-3 flex items-center gap-2 text-sm">
+            <Badge variant={platformErrorCount > 0 ? "destructive" : "secondary"} className="font-normal">
+              Ошибок: {platformErrorCount}
+            </Badge>
+            <Badge variant={platformIssues.length > 0 ? "outline" : "secondary"} className="font-normal">
+              Всего проблем: {platformIssues.length}
+            </Badge>
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-border/60 bg-card/40">
+            {ready && platformFreshness !== null ? (
+              platformIssues.length > 0 ? (
+                <ul className="divide-y divide-border/80">
+                  {platformIssues.map((item) => (
+                    <li
+                      key={item.code}
+                      className="flex flex-col gap-1 px-4 py-3 text-sm first:pt-4 last:pb-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium">{item.display_name}</div>
+                        <div className="text-muted-foreground">
+                          {item.message}
+                          {item.age_hours != null ? ` · отставание ${item.age_hours} ч` : ""}
+                        </div>
+                      </div>
+                      <div className="shrink-0 sm:text-right">
+                        <Badge variant={item.status === "error" ? "destructive" : "outline"} className="font-normal">
+                          {item.status === "error" ? "Ошибка" : "Предупреждение"}
+                        </Badge>
+                        <div className="mt-1 text-xs text-muted-foreground">
+                          Последний успех: {formatMsk(item.last_success_at)}
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="px-4 py-8 text-center text-muted-foreground">
+                  По площадкам нет предупреждений или ошибок.
+                </div>
+              )
+            ) : (
+              <div className="px-4 py-8 text-center text-sm text-muted-foreground">Загрузка…</div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
 
       <Card className="border-border/60 shadow-none">
         <CardHeader className="gap-2 space-y-0">

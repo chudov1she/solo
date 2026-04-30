@@ -44,22 +44,128 @@ class TekTorgParser:
         )
         return any(n in text for n in noise)
 
+    @staticmethod
+    def _is_primary_tender_href(href: str) -> bool:
+        """
+        Основная ссылка карточки тендера: без hash-фрагмента (CTA обычно ведет на ...#lots).
+        """
+        if not href:
+            return False
+        low = href.lower()
+        if "/market/procedures/" not in low and "/procedures/" not in low:
+            return False
+        return "#" not in low
+
     def _extract_title_and_href(self, card) -> tuple[str, str]:
-        """Выбирает корректный title, пропуская CTA-ссылки вида «Узнать стоимость участия»."""
+        """
+        Выбирает корректный title:
+        1) приоритет — ссылка перед блоком "Организатор" (по структуре карточки),
+        2) затем первая «основная» ссылка процедуры (без #lots),
+        3) затем fallback на любую ссылку процедуры с не-шумным текстом.
+        """
         links = card.find_all("a", href=re.compile(r'/market/procedures/|/procedures/'))
         fallback_name = ""
         fallback_href = ""
+
+        # Первый проход: название обычно находится перед блоком "Организатор".
+        organizer_labels = card.find_all(string=re.compile(r"Организатор", re.IGNORECASE))
+        if organizer_labels:
+            organizer_label = organizer_labels[0]
+            prev_links = organizer_label.find_all_previous(
+                "a",
+                href=re.compile(r"/market/procedures/|/procedures/"),
+                limit=10,
+            )
+            for link in prev_links:
+                if link not in links:
+                    continue
+                href = link.get("href", "")
+                raw_name = link.get_text().strip()
+                if not self._is_primary_tender_href(href):
+                    continue
+                if not href.startswith("http"):
+                    href = f"https://www.tektorg.ru{href}"
+                if raw_name and not self._is_noise_title(raw_name):
+                    return raw_name, href
+                if not fallback_href and href:
+                    fallback_href = href
+
+        # Второй проход: основные ссылки карточки (без #lots), в DOM-порядке.
+        for link in links:
+            href = link.get("href", "")
+            raw_name = link.get_text().strip()
+            if not self._is_primary_tender_href(href):
+                continue
+            if not href.startswith("http"):
+                href = f"https://www.tektorg.ru{href}"
+            if not fallback_href and href:
+                fallback_href = href
+            if self._is_noise_title(raw_name):
+                continue
+            return raw_name, href
+
+        # Третий проход: fallback для нестандартной вёрстки.
         for link in links:
             href = link.get("href", "")
             if href and not href.startswith("http"):
                 href = f"https://www.tektorg.ru{href}"
             raw_name = link.get_text().strip()
-            if not fallback_name and raw_name:
-                fallback_name, fallback_href = raw_name, href
+            # Для fallback сохраняем только ссылку. Имя не берем, чтобы не протащить CTA.
+            if not fallback_href and href:
+                fallback_href = href
             if self._is_noise_title(raw_name):
                 continue
             return raw_name, href
+        # Если название так и не найдено, возвращаем техническое placeholder-имя,
+        # но карточку не теряем: дальше поля (даты/цена/организатор) все равно полезны.
+        if fallback_href:
+            return "Название не извлечено", fallback_href
         return fallback_name, fallback_href
+
+    async def _auto_scroll_page(self, page: Page, max_steps: int = 14, pause_ms: int = 700) -> None:
+        """
+        Скроллит страницу вниз, чтобы подгрузились ленивые блоки карточек/заголовков.
+        Останавливается раньше, если высота страницы перестает расти.
+        """
+        stable_steps = 0
+        last_height = await page.evaluate("() => document.body.scrollHeight")
+
+        for _ in range(max_steps):
+            await page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            await page.wait_for_timeout(pause_ms)
+
+            new_height = await page.evaluate("() => document.body.scrollHeight")
+            if new_height <= last_height:
+                stable_steps += 1
+                if stable_steps >= 2:
+                    break
+            else:
+                stable_steps = 0
+                last_height = new_height
+
+    def _pick_best_card_container(self, start_node):
+        """
+        Поднимается вверх от узла "Начальная цена" и выбирает наиболее полный контейнер карточки:
+        приоритет контейнеру с "Организатор"/"Дата публикации", иначе fallback на контейнер со ссылкой.
+        """
+        candidate_with_link = None
+        candidate_with_meta = None
+
+        node = start_node
+        while node and getattr(node, "name", None) != "body":
+            has_link = bool(node.find("a", href=re.compile(r"/market/procedures/|/procedures/")))
+            if has_link and candidate_with_link is None:
+                candidate_with_link = node
+
+            text = node.get_text(" ", strip=True) if hasattr(node, "get_text") else ""
+            has_meta = ("Организатор" in text) or ("Дата публикации" in text)
+            if has_link and has_meta:
+                candidate_with_meta = node
+                break
+
+            node = node.parent
+
+        return candidate_with_meta or candidate_with_link
     
     def _check_keywords(self, tender_data: Dict) -> bool:
         """
@@ -353,6 +459,165 @@ class TekTorgParser:
                         return int(count_match.group(1))
         
         return None
+
+    async def _switch_to_table_view(self, page: Page) -> None:
+        """
+        Переключает вид выдачи на табличный (если кнопка доступна).
+        """
+        try:
+            table_toggle = "div[title='Табличный вид']"
+            await page.wait_for_selector(table_toggle, timeout=10000)
+            await page.click(table_toggle)
+            await page.wait_for_timeout(1200)
+            logger.info("Переключили выдачу в табличный вид")
+        except Exception as e:
+            logger.warning(f"Не удалось переключить на табличный вид: {e}")
+
+    @staticmethod
+    def _extract_title_from_table_link(link) -> str:
+        """
+        В табличном виде текст ссылки часто склеен (номер+статус+секция+название).
+        Берем наиболее правый "осмысленный" фрагмент как название закупки.
+        """
+        parts = [p.strip() for p in link.stripped_strings if p and p.strip()]
+        if not parts:
+            return ""
+
+        skip = {
+            "Приём заявок",
+            "Прием заявок",
+            "Интернет-магазин",
+            "223-ФЗ и Коммерческие закупки",
+            "44-ФЗ",
+        }
+
+        for part in reversed(parts):
+            if part in skip:
+                continue
+            if part.startswith("№"):
+                continue
+            return part
+        return parts[-1]
+
+    @staticmethod
+    def _extract_dates_from_text(value: str) -> tuple[Optional[str], str]:
+        """
+        Возвращает (YYYY-MM-DD, display DD.MM.YYYY HH:MM?) из текста ячейки даты.
+        """
+        txt = " ".join((value or "").split())
+        m = re.search(r"(\d{2}\.\d{2}\.\d{4})(?:\s*(\d{2}:\d{2}))?", txt)
+        if not m:
+            return None, ""
+        date_part = m.group(1)
+        time_part = m.group(2)
+        display = f"{date_part} {time_part}" if time_part else date_part
+        try:
+            dt = datetime.strptime(date_part, "%d.%m.%Y")
+            return dt.strftime("%Y-%m-%d"), display
+        except Exception:
+            return None, display
+
+    def _parse_table_tenders(self, soup: BeautifulSoup) -> list[Dict]:
+        """
+        Парсинг табличного вида ТЭК ТОРГ.
+        Каждая закупка занимает 2 строки: заголовок (ссылка) + детали.
+        """
+        table = soup.find("table")
+        if not table:
+            return []
+        tbody = table.find("tbody")
+        if not tbody:
+            return []
+
+        rows = tbody.find_all("tr", recursive=False)
+        if not rows:
+            return []
+
+        tenders: list[Dict] = []
+        i = 0
+        while i < len(rows):
+            head_row = rows[i]
+            head_link = head_row.find("a", href=re.compile(r"/market/procedures/|/procedures/"))
+            if not head_link:
+                i += 1
+                continue
+
+            href = head_link.get("href", "")
+            if href and not href.startswith("http"):
+                href = f"https://www.tektorg.ru{href}"
+            if not href:
+                i += 1
+                continue
+
+            # Никогда не используем #lots как основную ссылку закупки.
+            if "#" in href:
+                href = href.split("#", 1)[0]
+
+            raw_title = self._extract_title_from_table_link(head_link)
+            if self._is_noise_title(raw_title):
+                raw_title = ""
+
+            head_text = " ".join(head_row.get_text(" ", strip=True).split())
+            num_match = re.search(r"№\s*([A-Za-zА-Яа-я0-9\-_/]+)", head_text)
+            uniknumber = num_match.group(1) if num_match else ""
+
+            detail_row = rows[i + 1] if i + 1 < len(rows) else None
+            detail_cells = detail_row.find_all("td", recursive=False) if detail_row else []
+
+            company = "Не указано"
+            date_published = None
+            date_published_display = "Не указана"
+            date_to = None
+            date_to_display = "Не указана"
+            price_text = "Не указана"
+            price_value = None
+
+            if len(detail_cells) >= 4:
+                company = detail_cells[0].get_text(" ", strip=True) or "Не указано"
+
+                pub_iso, pub_display = self._extract_dates_from_text(detail_cells[1].get_text(" ", strip=True))
+                if pub_iso:
+                    date_published = pub_iso
+                if pub_display:
+                    date_published_display = pub_display
+
+                end_iso, end_display = self._extract_dates_from_text(detail_cells[2].get_text(" ", strip=True))
+                if end_iso:
+                    date_to = end_iso
+                if end_display:
+                    date_to_display = end_display
+
+                price_text = detail_cells[3].get_text(" ", strip=True) or "Не указана"
+                price_clean = re.sub(r"[^\d]", "", price_text.replace("\xa0", " ").replace(" ", ""))
+                if price_clean:
+                    try:
+                        price_value = float(price_clean)
+                    except Exception:
+                        price_value = None
+
+            # Если в табличном ряду не удалось достать title, не теряем запись.
+            title = raw_title or "Название не извлечено"
+
+            tenders.append(
+                {
+                    "platform": self.platform,
+                    "uniknumber": uniknumber,
+                    "name": title,
+                    "href": href,
+                    "company": company,
+                    "sum": price_value,
+                    "price_display": price_text,
+                    "date_published": date_published,
+                    "date_published_display": date_published_display,
+                    "date_to": date_to,
+                    "date_to_display": date_to_display,
+                }
+            )
+
+            # Если есть detail-строка — перескакиваем обе строки.
+            i += 2 if detail_row else 1
+
+        return tenders
     
     async def parse(self) -> List[Dict]:
         """
@@ -377,6 +642,7 @@ class TekTorgParser:
             # Переход на первую страницу
             logger.info(f"Переход на первую страницу: {first_url}")
             await page.goto(first_url, wait_until='domcontentloaded', timeout=60000)
+            await self._switch_to_table_view(page)
             
             # Ждем появления карточек
             logger.info("Ожидание появления карточек...")
@@ -391,6 +657,7 @@ class TekTorgParser:
             
             # Ждем немного для загрузки
             await page.wait_for_timeout(2000)
+            await self._auto_scroll_page(page)
             
             # Получаем HTML и определяем количество страниц
             html_content = await page.content()
@@ -422,6 +689,7 @@ class TekTorgParser:
                     page_url = f"{first_url}&page={page_num}"
                     logger.info(f"Переход на страницу {page_num}: {page_url}")
                     await page.goto(page_url, wait_until='domcontentloaded', timeout=60000)
+                    await self._switch_to_table_view(page)
                     
                     # Ждем появления карточек
                     logger.info("Ожидание появления карточек...")
@@ -436,34 +704,47 @@ class TekTorgParser:
                     
                     # Ждем немного для загрузки
                     await page.wait_for_timeout(2000)
+                    await self._auto_scroll_page(page)
                     
                     # Обновляем HTML
                     html_content = await page.content()
                     soup = BeautifulSoup(html_content, 'html.parser')
                 
-                # Ищем все элементы с текстом "Начальная цена" на текущей странице
+                # Сначала пытаемся парсить табличный вид.
+                table_tenders = self._parse_table_tenders(soup)
+                if table_tenders:
+                    logger.info(f"Найдено строк в табличном виде: {len(table_tenders)}")
+                    stop_on_old = False
+                    for tender_data in table_tenders:
+                        pub_date = tender_data.get("date_published_display") or tender_data.get("date_published")
+                        if pub_date and not self._is_date_relevant(pub_date.split(" ")[0]):
+                            logger.info(f"  ⚠ Таблица: обнаружена старая дата {pub_date}. Остановка парсинга.")
+                            stop_on_old = True
+                            break
+                        all_tenders.append(tender_data)
+                    if stop_on_old:
+                        break
+                    continue
+
+                # Ищем все элементы с текстом "Начальная цена" на текущей странице (fallback: карточки)
                 price_labels = soup.find_all(string=re.compile(r'Начальная цена', re.IGNORECASE))
                 logger.info(f"Найдено элементов с текстом 'Начальная цена' на странице {page_num}: {len(price_labels)}")
                 
                 page_cards = []
+                page_card_hrefs: set[str] = set()
                 for price_label in price_labels:
-                    # Поднимаемся вверх по DOM дереву, чтобы найти карточку
-                    parent = price_label.parent
-                    while parent:
-                        # Ищем родителя, который содержит ссылку на тендер
-                        if parent.find('a', href=re.compile(r'/market/procedures/|/procedures/')):
-                            # Проверяем, что эта карточка еще не добавлена
-                            card_link = parent.find('a', href=re.compile(r'/market/procedures/|/procedures/'))
-                            if card_link:
-                                card_href = card_link.get('href', '')
-                                # Проверяем уникальность по ссылке
-                                if not any(tender.get('href') == card_href for tender in all_tenders):
-                                    page_cards.append(parent)
-                            break
-                        parent = parent.parent
-                        # Защита от бесконечного цикла
-                        if parent and parent.name == 'body':
-                            break
+                    container = self._pick_best_card_container(price_label.parent)
+                    if not container:
+                        continue
+
+                    # Дедупликация по "основной" ссылке карточки (без #lots).
+                    _, normalized_href = self._extract_title_and_href(container)
+                    if not normalized_href:
+                        continue
+                    if normalized_href in page_card_hrefs:
+                        continue
+                    page_card_hrefs.add(normalized_href)
+                    page_cards.append(container)
                 
                 logger.info(f"Найдено карточек на странице {page_num}: {len(page_cards)}")
                 
@@ -476,7 +757,7 @@ class TekTorgParser:
                         
                         pub_date = tender_data.get('date_published')
                         tender_name = tender_data.get('name', 'Без названия')[:60]
-                        
+
                         # Выводим информацию о карточке
                         logger.info(f"  Карточка {idx}/{len(page_cards)}: дата={pub_date}, название={tender_name}...")
                         

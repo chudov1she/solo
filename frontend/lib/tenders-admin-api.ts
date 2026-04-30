@@ -2,6 +2,7 @@ import type {
   ParseRunRow,
   ParseStatePayload,
   PlatformRow,
+  PlatformFreshnessRow,
   RunTriggerResponse,
   ServiceSettings,
   ServiceSettingsPatch,
@@ -70,6 +71,19 @@ export function patchPlatform(
     method: "PATCH",
     body: JSON.stringify(body),
   })
+}
+
+export function listPlatformFreshness(
+  warningHours = 24,
+  errorHours = 48,
+  enabledOnly = true,
+): Promise<PlatformFreshnessRow[]> {
+  const params = new URLSearchParams({
+    warning_hours: String(warningHours),
+    error_hours: String(errorHours),
+    enabled_only: String(enabledOnly),
+  })
+  return tendersFetch<PlatformFreshnessRow[]>(`/platforms/freshness?${params.toString()}`)
 }
 
 export function listRuns(limit = 30): Promise<ParseRunRow[]> {

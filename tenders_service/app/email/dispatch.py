@@ -167,11 +167,13 @@ def send_parse_run_digest_if_configured(
         unique_dicts.append(t)
 
     sent_set = _already_sent_hrefs(db, hrefs_for_lookup)
+    duplicate_tenders = 0
     to_send_dicts: list[dict[str, Any]] = []
     for t in unique_dicts:
         href = (t.get("href") or "").strip()
         if _is_informative_href(href):
             if href in sent_set:
+                duplicate_tenders += 1
                 continue
         to_send_dicts.append(t)
 
@@ -201,26 +203,52 @@ def send_parse_run_digest_if_configured(
         news_unique.append(n)
 
     news_sent_set = _already_sent_hrefs(db, news_hrefs_for_lookup)
+    duplicate_news = 0
     to_send_news_dicts: list[dict[str, Any]] = []
     for n in news_unique:
         href = (n.get("href") or "").strip()
-        if _is_informative_href(href) and href in news_sent_set:
-            continue
+        if _is_informative_href(href):
+            if href in news_sent_set:
+                duplicate_news += 1
+                continue
         to_send_news_dicts.append(n)
 
+    selected_tenders = len(unique_dicts)
+    selected_news = len(news_unique)
+    skipped_tenders = max(0, selected_tenders - len(to_send_dicts))
+    skipped_news = max(0, selected_news - len(to_send_news_dicts))
+
     if not to_send_dicts and not to_send_news_dicts and not send_empty:
-        _log("info", "Почта: нет новых тендеров/новостей для рассылки (все ссылки уже отправлялись).")
+        _log(
+            "info",
+            "Почта: нет новых тендеров/новостей для рассылки "
+            f"(отобрано: {selected_tenders} тендеров, {selected_news} новостей; "
+            f"повторы: {skipped_tenders} и {skipped_news}).",
+        )
         return {"success": True, "skipped": True, "reason": "nothing_new"}
 
     builder = TenderMailBodyBuilder(subject_base)
     tender_namespaces = [tender_dict_to_namespace(d) for d in to_send_dicts]
     news_namespaces = [tender_dict_to_namespace(d) for d in to_send_news_dicts]
     body_html = builder.format_body(tender_namespaces, news_namespaces)
+    summary_html = (
+        "<div style=\"margin:0 0 16px 0;padding:12px 14px;border:1px solid #dbeafe;"
+        "background:#eff6ff;border-radius:10px;color:#1e3a8a;font-size:14px;line-height:1.4;\">"
+        "<strong>Сводка рассылки:</strong> "
+        f"отобрано {selected_tenders} тендеров и {selected_news} новостей; "
+        f"отправлено {len(to_send_dicts)} и {len(to_send_news_dicts)}; "
+        f"пропущено как повторы {skipped_tenders} и {skipped_news}."
+        "</div>"
+    )
+    body_html = summary_html + body_html
     today = date.today().strftime("%d.%m.%Y")
     if not to_send_dicts and not to_send_news_dicts and send_empty:
         mail_subject = f"{subject_base} - {today} (пусто)"
     else:
-        mail_subject = f"{subject_base} - {today}"
+        mail_subject = (
+            f"{subject_base} - {today} "
+            f"(новых: {len(to_send_dicts)} тенд., {len(to_send_news_dicts)} нов.)"
+        )
 
     _log("info", "Почта: отправка дайджеста…")
     ok = _send_smtp_html(recipients=recipients, subject=mail_subject, html_body=body_html)
@@ -250,7 +278,12 @@ def send_parse_run_digest_if_configured(
 
     _log(
         "success",
-        f"Почта: отправлено ({len(to_send_dicts)} тендеров, {len(to_send_news_dicts)} новостей; записано новых ссылок: {new_hrefs}).",
+        "Почта: отправлено "
+        f"({len(to_send_dicts)} тендеров, {len(to_send_news_dicts)} новостей; "
+        f"отобрано: {selected_tenders}/{selected_news}; "
+        f"повторы пропущены: {skipped_tenders}/{skipped_news}; "
+        f"записано новых ссылок: {new_hrefs}; "
+        f"dedup по href: {duplicate_tenders}/{duplicate_news}).",
     )
     return {
         "success": True,

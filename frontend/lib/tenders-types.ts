@@ -43,6 +43,17 @@ export type PlatformRow = {
   updated_at?: string | null
 }
 
+export type PlatformFreshnessRow = {
+  code: string
+  display_name: string
+  enabled: boolean
+  status: "healthy" | "warning" | "error" | "unknown" | string
+  severity: "info" | "warning" | "critical" | string
+  message: string
+  last_success_at: string | null
+  age_hours: number | null
+}
+
 export type TenderTaskRow = {
   id: number
   name: string
