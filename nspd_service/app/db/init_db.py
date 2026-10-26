@@ -28,6 +28,7 @@ def init_db() -> None:
         if db.get(SystemState, 1) is None:
             db.add(SystemState(id=1, api_balance=None))
         runtime_settings.seed_app_settings_from_env_defaults(db)
+        db.flush()
         runtime_settings.sync_env_controlled_settings(db)
         db.commit()
     finally:

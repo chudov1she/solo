@@ -11,9 +11,10 @@ import { TendersPlatformsSettings } from "@/components/settings/tenders-platform
 import { LlmPromptsManager } from "@/components/settings/llm-prompts-manager"
 import { RegexFiltersManager } from "@/components/settings/regex-filters-manager"
 import { NspdBasicSettings } from "@/components/settings/nspd-basic-settings"
+import { MapsSettings } from "@/components/settings/maps-settings"
 import { useIsMobile } from "@/hooks/use-mobile"
 
-type TabValue = "tenders" | "nspd"
+type TabValue = "tenders" | "nspd" | "maps"
 type TendersSubTab = "basic" | "platforms" | "llm" | "regex"
 
 export function SettingsTabs() {
@@ -26,7 +27,7 @@ export function SettingsTabs() {
   React.useEffect(() => {
     const tab = searchParams.get("tab") as TabValue | null
     const subTab = searchParams.get("sub") as TendersSubTab | null
-    if (tab && ["tenders", "nspd"].includes(tab)) {
+    if (tab && ["tenders", "nspd", "maps"].includes(tab)) {
       setMainTab(tab)
     }
     if (subTab && ["basic", "platforms", "llm", "regex"].includes(subTab)) {
@@ -55,9 +56,10 @@ export function SettingsTabs() {
 
   return (
     <Tabs value={mainTab} onValueChange={handleMainTabChange} className="w-full">
-      <TabsList className="mb-6 grid w-full grid-cols-2">
+      <TabsList className="mb-6 grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
         <TabsTrigger value="tenders">Тендеры</TabsTrigger>
         <TabsTrigger value="nspd">NSPD</TabsTrigger>
+        <TabsTrigger value="maps">Карты</TabsTrigger>
       </TabsList>
 
       <TabsContent value="tenders" className="space-y-6">
@@ -108,6 +110,10 @@ export function SettingsTabs() {
 
       <TabsContent value="nspd">
         <NspdBasicSettings />
+      </TabsContent>
+
+      <TabsContent value="maps">
+        <MapsSettings />
       </TabsContent>
     </Tabs>
   )

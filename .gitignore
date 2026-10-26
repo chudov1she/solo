@@ -6,9 +6,11 @@ Thumbs.db
 **/.env
 **/.env.local
 **/.env.docker
+**/.env.docker.bak*
 
 # Local runtime data
 **/data/
+**/reports/
 **/*.db
 **/*.db-journal
 
@@ -17,3 +19,11 @@ Thumbs.db
 **/.venv/
 **/__pycache__/
 **/*.pyc
+
+# Local backups / deploy scratch / logs
+/backups/
+/ReBuild/
+*.bak
+*.bak-*
+*_logs_*.txt
+tenders_logs_since3h.txt

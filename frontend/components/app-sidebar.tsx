@@ -23,6 +23,7 @@ import {
   DiscoverSquareIcon,
   UserMultipleIcon,
   FileSearchIcon,
+  MapsLocation01Icon,
 } from "@hugeicons/core-free-icons"
 
 const data = {
@@ -46,6 +47,13 @@ const data = {
       url: "/tenders",
       icon: (
         <HugeiconsIcon icon={FileSearchIcon} strokeWidth={2} />
+      ),
+    },
+    {
+      title: "Карты",
+      url: "/maps",
+      icon: (
+        <HugeiconsIcon icon={MapsLocation01Icon} strokeWidth={2} />
       ),
     },
     {

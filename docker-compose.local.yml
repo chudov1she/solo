@@ -1,0 +1,25 @@
+# Локальный запуск. Серверный docker-compose.yml не меняется.
+# Запуск: docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+services:
+  realty_service:
+    ports: !override
+      - "127.0.0.1:8003:8000"
+
+  nspd_service:
+    ports: !override
+      - "127.0.0.1:8001:8000"
+    environment:
+      CORS_ALLOW_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000
+
+  tenders_service:
+    ports: !override
+      - "127.0.0.1:8002:8002"
+    environment:
+      CORS_ALLOW_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://frontend:3000
+
+  frontend:
+    ports: !override
+      - "127.0.0.1:3000:3000"
+    environment:
+      NEXTAUTH_URL: http://localhost:3000
+      NEXT_PUBLIC_TENDERS_WS_URL: ws://localhost:8002

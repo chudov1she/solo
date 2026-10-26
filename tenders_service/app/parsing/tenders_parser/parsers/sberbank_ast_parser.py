@@ -1,12 +1,11 @@
 import logging
 import asyncio
 import random
-import os
 import re
 from typing import List, Dict, Optional
+from urllib.parse import urlparse
 from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
-from playwright.async_api import Page
 from ..config import MIN_PRICE
 
 logger = logging.getLogger(__name__)
@@ -29,9 +28,28 @@ class SberbankAstParser:
         self.white_list = [word.lower() for word in (white_list or [])]
         self.days_back = days_back
         self.platform = "Сбербанк АСТ"
-        # Актуальный листинг UTP; старый URL оставляем как fallback в случае редиректа/блокировки.
+        # Актуальный листинг UTP; старый URL — fallback, если поддомен utp недоступен или отдаёт ошибку.
         self.base_url = "https://utp.sberbank-ast.ru/Main/List/UnitedPurchaseListNew"
         self.legacy_url = "https://www.sberbank-ast.ru/UnitedPurchaseList.aspx"
+        self._href_resolve_base = "https://utp.sberbank-ast.ru"
+
+    def _absolute_href(self, href_val: str) -> str:
+        v = (href_val or "").strip()
+        if not v:
+            return v
+        if v.startswith("http://") or v.startswith("https://"):
+            return v
+        base = (getattr(self, "_href_resolve_base", None) or "https://utp.sberbank-ast.ru").rstrip("/")
+        return f"{base}{v}" if v.startswith("/") else f"{base}/{v}"
+
+    def _listing_urls_to_try(self) -> list[str]:
+        """Порядок открытия: новый листинг, затем legacy (разные хосты — иногда доступен только один)."""
+        out: list[str] = []
+        for u in (self.base_url, self.legacy_url):
+            s = (u or "").strip()
+            if s and s not in out:
+                out.append(s)
+        return out
 
     def _parse_row(self, div) -> Optional[Dict]:
         """
@@ -65,7 +83,7 @@ class SberbankAstParser:
                 if href_val and href_val.startswith("http"):
                     tender_data['href'] = href_val
                 elif href_val:
-                    tender_data['href'] = f"https://utp.sberbank-ast.ru{href_val}"
+                    tender_data["href"] = self._absolute_href(href_val)
             else:
                 # Fallback для новой вёрстки: ищем первую осмысленную ссылку закупки.
                 href_link = main_row.find("a", href=True)
@@ -74,7 +92,7 @@ class SberbankAstParser:
                     if href_val and href_val.startswith("http"):
                         tender_data["href"] = href_val
                     elif href_val:
-                        tender_data["href"] = f"https://utp.sberbank-ast.ru{href_val}"
+                        tender_data["href"] = self._absolute_href(href_val)
                 
             if not tender_data.get('href'):
                 return None
@@ -168,7 +186,7 @@ class SberbankAstParser:
             href_low = href.lower()
             if "purchase" not in href_low and "trade" not in href_low and "objectcard" not in href_low:
                 continue
-            full_href = href if href.startswith("http") else f"https://utp.sberbank-ast.ru{href}"
+            full_href = href if href.startswith("http") else self._absolute_href(href)
             if full_href in seen_hrefs:
                 continue
             title = link.get_text().strip()
@@ -204,9 +222,29 @@ class SberbankAstParser:
         page = await self.browser_manager.new_page()
         
         try:
-            logger.info(f"Переход на страницу: {self.base_url}")
-            await page.goto(self.base_url, wait_until='domcontentloaded', timeout=60000)
-            await asyncio.sleep(random.uniform(2, 4)) # Задержка после загрузки
+            nav_ok = False
+            last_nav_error: Exception | None = None
+            for listing_url in self._listing_urls_to_try():
+                try:
+                    logger.info("Переход на страницу: %s", listing_url)
+                    await page.goto(listing_url, wait_until="domcontentloaded", timeout=60000)
+                    loc = urlparse(page.url)
+                    self._href_resolve_base = f"{loc.scheme}://{loc.netloc}".rstrip("/")
+                    nav_ok = True
+                    break
+                except Exception as e:
+                    last_nav_error = e
+                    logger.warning("Сбербанк АСТ: не удалось открыть %s — %s", listing_url, e)
+            if not nav_ok:
+                logger.error(
+                    "Сбербанк АСТ: ни один URL листинга не открылся. "
+                    "Частая причина — недоступность хоста из вашей сети (геоблок, корпоративный фаервол, "
+                    "фильтрация IP датацентра). Нужен выход в интернет с доступом к sberbank-ast.ru "
+                    "(например VPN/прокси в РФ). Последняя ошибка: %s",
+                    last_nav_error,
+                )
+                return []
+            await asyncio.sleep(random.uniform(2, 4))  # Задержка после загрузки
             
             # Ждем появления поисковой строки
             logger.info("Ожидание элементов поиска...")

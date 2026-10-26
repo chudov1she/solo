@@ -117,6 +117,24 @@ async def fetch_zakupki_gov(bm: BrowserManager, days: int, cfg: dict[str, Any]) 
     return await _parse_to_dicts(ZakupkiGovParser(bm, days_back=days))
 
 
+def _cfg_nonempty_str(cfg: dict[str, Any], key: str) -> str | None:
+    """Пустая строка в cfg трактуем как «не задано» — парсер подставит env."""
+    raw = cfg.get(key)
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    return s if s else None
+
+
+async def fetch_b2bcenter(bm: BrowserManager, days: int, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    _apply_min_to_shim(cfg)
+    login = _cfg_nonempty_str(cfg, "b2bcenter_login")
+    password = _cfg_nonempty_str(cfg, "b2bcenter_password")
+    return await _parse_to_dicts(
+        B2BCenterParser(bm, days_back=days, login=login, password=password)
+    )
+
+
 PLATFORM_FETCHERS: dict[str, Fetcher] = {
     "demo": fetch_demo,
     "gpb": _std_parser(GPBParser),
@@ -128,7 +146,7 @@ PLATFORM_FETCHERS: dict[str, Fetcher] = {
     "lsr": _std_parser(LsrParser),
     "tender_pro": _std_parser(TenderProParser),
     "uralkhim": _std_parser(UralkhimParser),
-    "b2bcenter": _std_parser(B2BCenterParser),
+    "b2bcenter": fetch_b2bcenter,
     "veb_rf": _std_parser(VebRfParser),
     "ais_gz": _std_parser(AisGzParser),
     "asv": _std_parser(AsvParser),

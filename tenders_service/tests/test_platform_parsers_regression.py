@@ -40,6 +40,17 @@ class PlatformParsersRegressionTest(unittest.TestCase):
         parser = LsrParser(browser_manager=None)
         self.assertEqual(parser.search_words, [])
 
+    def test_sberbank_listing_urls_order(self) -> None:
+        parser = SberbankAstParser(browser_manager=None)
+        urls = parser._listing_urls_to_try()  # noqa: SLF001
+        self.assertEqual(urls[0], parser.base_url)
+        self.assertIn("sberbank-ast.ru", urls[1])
+
+    def test_sberbank_absolute_href_respects_resolve_base(self) -> None:
+        parser = SberbankAstParser(browser_manager=None)
+        parser._href_resolve_base = "https://www.sberbank-ast.ru"  # noqa: SLF001
+        self.assertEqual(parser._absolute_href("/Main/Purchase/1"), "https://www.sberbank-ast.ru/Main/Purchase/1")  # noqa: SLF001
+
     def test_sberbank_generic_fallback_extracts_rows(self) -> None:
         parser = SberbankAstParser(browser_manager=None)
         html = """

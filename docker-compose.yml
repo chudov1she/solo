@@ -1,4 +1,28 @@
 services:
+  realty_service:
+    build:
+      context: ./realty_service
+      dockerfile: Dockerfile
+    env_file:
+      - ./realty_service/.env.docker
+    ports:
+      - "8003:8000"
+    init: true
+    volumes:
+      - realty_data:/app/data
+      - realty_reports:/app/reports
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import os,urllib.request,sys; req=urllib.request.Request('http://127.0.0.1:8000/api/health', headers={'Authorization': 'Bearer '+os.environ.get('API_AUTH_TOKEN','')}); sys.exit(0 if urllib.request.urlopen(req, timeout=7).getcode()==200 else 1)\"",
+        ]
+      interval: 20s
+      timeout: 8s
+      retries: 5
+      start_period: 45s
+    restart: unless-stopped
+
   nspd_service:
     build:
       context: ./nspd_service
@@ -66,6 +90,8 @@ services:
       NEXTAUTH_URL: https://nspd.mooo.com
       NSPD_SERVICE_URL: http://nspd_service:8000
       TENDERS_SERVICE_URL: http://tenders_service:8002
+      REALTY_SERVICE_URL: http://realty_service:8000
+      REALTY_SERVICE_API_TOKEN: 8fc893289b84293ced09ae71a462e41f
       NEXT_PUBLIC_TENDERS_WS_URL: wss://nspd.mooo.com/svc/tenders
     ports:
       - "3000:3000"
@@ -76,6 +102,8 @@ services:
       nspd_service:
         condition: service_healthy
       tenders_service:
+        condition: service_healthy
+      realty_service:
         condition: service_healthy
     healthcheck:
       test:
@@ -90,6 +118,8 @@ services:
     restart: unless-stopped
 
 volumes:
+  realty_data:
+  realty_reports:
   nspd_data:
   tenders_data:
   frontend_data:
